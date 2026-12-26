@@ -169,6 +169,12 @@ class QuestBatchTest {
         for (String invalid : Arrays.asList(
             "{}",
             "{'title':'bad'}",
+            "{'optional':true,'shape':'unknown'}",
+            "{'shape':1}",
+            "{'shape':'star','border_color':-2}",
+            "{'border_color':16777216}",
+            "{'border_color':123.75}",
+            "{'border_color':'123'}",
             "{'size':0}",
             "{'optional':'false'}",
             "{'visibility':'wrong'}",
@@ -219,6 +225,8 @@ class QuestBatchTest {
         JsonObject settings = new JsonObject();
         settings.addProperty("auto_claim", true);
         settings.addProperty("size", 1.5);
+        settings.addProperty("shape", "hexagon");
+        settings.addProperty("border_color", 0x135AC0);
         for (JsonObject edit : Arrays.asList(
             BookEdits.updateQuests(chapter.getQuests(), settings),
             BookEdits.alignQuests(chapter.getQuests(), QuestLayout.ROW))) {

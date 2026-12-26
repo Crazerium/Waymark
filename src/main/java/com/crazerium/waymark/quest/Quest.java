@@ -36,6 +36,9 @@ public class Quest extends QuestObject {
     private ItemStack icon;
     private double x, y;
     private double size = 1.0;
+    public static final int AUTO_COLOR = -1;
+    private QuestShape shape = QuestShape.SQUARE;
+    private int borderColor = AUTO_COLOR;
     private LogicMode dependencyMode = LogicMode.ALL;
     private LogicMode taskMode = LogicMode.ALL;
     private Visibility visibility = Visibility.ALWAYS;
@@ -127,6 +130,23 @@ public class Quest extends QuestObject {
 
     public void setSize(double size) {
         this.size = size;
+    }
+
+    public QuestShape getShape() {
+        return shape;
+    }
+
+    void setShape(QuestShape shape) {
+        this.shape = shape;
+    }
+
+    /** RGB or AUTO_COLOR to follow progress. */
+    public int getBorderColor() {
+        return borderColor;
+    }
+
+    void setBorderColor(int color) {
+        borderColor = color;
     }
 
     public LogicMode getDependencyMode() {
@@ -279,6 +299,8 @@ public class Quest extends QuestObject {
         json.addProperty("x", x);
         json.addProperty("y", y);
         if (size != 1.0) json.addProperty("size", size);
+        if (shape != QuestShape.SQUARE) json.addProperty("shape", shape.key);
+        if (borderColor != AUTO_COLOR) json.addProperty("border_color", borderColor);
         if (!dependencies.isEmpty()) {
             JsonArray deps = new JsonArray();
             for (long id : dependencies) deps.add(new JsonPrimitive(Ids.format(id)));
@@ -358,6 +380,9 @@ public class Quest extends QuestObject {
         x = JsonUtil.getDouble(json, "x", 0);
         y = JsonUtil.getDouble(json, "y", 0);
         size = JsonUtil.getDouble(json, "size", 1.0);
+        shape = QuestShape.fromKey(JsonUtil.getString(json, "shape", ""));
+        double color = JsonUtil.getDouble(json, "border_color", AUTO_COLOR);
+        borderColor = color >= 0 && color <= 0xFFFFFF && color == (int) color ? (int) color : AUTO_COLOR;
         for (String dep : JsonUtil.getStringList(json, "dependencies")) {
             long id = Ids.parse(dep);
             if (id != Ids.NONE) dependencies.add(id);

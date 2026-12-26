@@ -17,6 +17,9 @@ import com.google.gson.JsonPrimitive;
 public enum QuestSetting {
 
     SIZE(q -> new JsonPrimitive(q.getSize()), (q, v) -> q.setSize(v.getAsDouble()), sizes()),
+    SHAPE(q -> new JsonPrimitive(q.getShape().key), (q, v) -> q.setShape(QuestShape.fromKey(v.getAsString())),
+        shapes()),
+    BORDER_COLOR(q -> new JsonPrimitive(q.getBorderColor()), (q, v) -> q.setBorderColor(v.getAsInt()), colors()),
     VISIBILITY(q -> new JsonPrimitive(
         q.getVisibility()
             .key()),
@@ -54,6 +57,19 @@ public enum QuestSetting {
         return sizes;
     }
 
+    private static List<JsonPrimitive> shapes() {
+        List<JsonPrimitive> shapes = new ArrayList<>();
+        for (QuestShape shape : QuestShape.values()) shapes.add(new JsonPrimitive(shape.key));
+        return shapes;
+    }
+
+    private static List<JsonPrimitive> colors() {
+        List<JsonPrimitive> colors = new ArrayList<>();
+        colors.add(new JsonPrimitive(Quest.AUTO_COLOR));
+        for (int rgb : MapDecoration.PALETTE) colors.add(new JsonPrimitive(rgb));
+        return colors;
+    }
+
     private static List<JsonPrimitive> toggle() {
         return Arrays.asList(new JsonPrimitive(true), new JsonPrimitive(false));
     }
@@ -87,6 +103,10 @@ public enum QuestSetting {
                 long seconds = Long.parseLong(value.getAsString());
                 if (seconds < 0 || seconds > Long.MAX_VALUE / 1000)
                     throw new IllegalArgumentException("Bad repeat cooldown");
+            } else if (setting == BORDER_COLOR) {
+                if (!value.isNumber()) throw new IllegalArgumentException("Bad border color");
+                int rgb = Integer.parseInt(value.getAsString());
+                if (rgb < Quest.AUTO_COLOR || rgb > 0xFFFFFF) throw new IllegalArgumentException("Bad border color");
             } else if (!setting.choices.contains(value)) throw new IllegalArgumentException("Bad " + setting.key);
             patch.put(setting, value);
         }

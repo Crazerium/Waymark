@@ -29,7 +29,7 @@ import cpw.mods.fml.relauncher.SideOnly;
 @SideOnly(Side.CLIENT)
 final class QuestBatchScreen extends GuiScreen {
 
-    private static final int ROW = 18;
+    private int row;
     private static final QuestSetting[] FIELDS = QuestSetting.values();
     private final QuestBookScreen parent;
     private final List<Quest> quests;
@@ -39,6 +39,7 @@ final class QuestBatchScreen extends GuiScreen {
     private final JsonObject overrides = new JsonObject();
     private GuiTextField cooldown;
     private ContextMenu menu;
+    private TextPrompt prompt;
     private String error;
     private int x, y, w, h, currentX, inputX, inputW;
 
@@ -59,8 +60,10 @@ final class QuestBatchScreen extends GuiScreen {
     public void initGui() {
         Keyboard.enableRepeatEvents(true);
         menu = null;
+        prompt = null;
         w = Math.min(380, width - 16);
-        h = 80 + ROW * FIELDS.length;
+        row = Math.max(16, Math.min(18, (height - 80) / FIELDS.length));
+        h = 80 + row * FIELDS.length;
         x = (width - w) / 2;
         y = (height - h) / 2;
         currentX = x + w * 37 / 100;
@@ -78,12 +81,13 @@ final class QuestBatchScreen extends GuiScreen {
     }
 
     private int rowY(QuestSetting field) {
-        return y + 36 + ROW * field.ordinal();
+        return y + 36 + row * field.ordinal();
     }
 
     @Override
     public void updateScreen() {
         cooldown.updateCursorCounter();
+        if (prompt != null) prompt.tick();
     }
 
     @Override
@@ -105,6 +109,8 @@ final class QuestBatchScreen extends GuiScreen {
         if (value.isBoolean()) return I18n.format(value.getAsBoolean() ? "waymark.edit.yes" : "waymark.edit.no");
         if (field == QuestSetting.REPEAT_COOLDOWN) return Durations.format(value.getAsLong());
         if (field == QuestSetting.SIZE) return value.getAsString();
+        if (field == QuestSetting.SHAPE || field == QuestSetting.BORDER_COLOR)
+            return QuestStyleMenu.label(field, value);
         String prefix = field == QuestSetting.VISIBILITY ? "waymark.edit.visibility." : "waymark.edit.mode.";
         return I18n.format(prefix + value.getAsString());
     }
@@ -121,8 +127,11 @@ final class QuestBatchScreen extends GuiScreen {
     public void drawScreen(int mx, int my, float partialTicks) {
         drawDefaultBackground();
         boolean stale = stale();
-        if (stale) menu = null;
-        int hx = menu == null ? mx : -1;
+        if (stale) {
+            menu = null;
+            prompt = null;
+        }
+        int hx = menu == null && prompt == null ? mx : -1;
         GuiUtil.frame(x, y, w, h, 0xF0101018, 0xFF8090B0);
         fontRendererObj.drawStringWithShadow(I18n.format("waymark.batch.title", quests.size()), x + 8, y + 7, 0xFFFFFF);
         fontRendererObj.drawString(I18n.format("waymark.batch.current"), currentX, y + 22, 0xAABBDD);
@@ -168,10 +177,15 @@ final class QuestBatchScreen extends GuiScreen {
         GuiUtil.button(fontRendererObj, x + w - 152, by, 70, 16, save, enabled ? hx : -1, my);
         GuiUtil.button(fontRendererObj, x + w - 78, by, 70, 16, I18n.format("gui.cancel"), hx, my);
         if (menu != null) menu.draw(fontRendererObj, mx, my);
+        if (prompt != null) prompt.draw(fontRendererObj, mx, my);
     }
 
     @Override
     protected void mouseClicked(int mx, int my, int button) {
+        if (prompt != null) {
+            if (prompt.mouseClicked(mx, my, button)) prompt = null;
+            return;
+        }
         if (menu != null) {
             if (!menu.mouseClicked(mx, my)) menu = null;
             return;
@@ -191,8 +205,22 @@ final class QuestBatchScreen extends GuiScreen {
             } else if (button == 0 && field != QuestSetting.REPEAT_COOLDOWN) {
                 menu = new ContextMenu(inputX, rowY(field) + 15);
                 menu.add(label(field, null), () -> overrides.remove(field.key));
-                for (JsonPrimitive choice : field.choices)
-                    menu.add(label(field, choice), () -> overrides.add(field.key, choice));
+                JsonPrimitive current = overrides.has(field.key) ? overrides.getAsJsonPrimitive(field.key)
+                    : common.get(field);
+                for (JsonPrimitive choice : field.choices) {
+                    Runnable set = () -> overrides.add(field.key, choice);
+                    if (field == QuestSetting.SHAPE || field == QuestSetting.BORDER_COLOR)
+                        QuestStyleMenu.addChoice(menu, field, choice, choice.equals(current), set);
+                    else menu.add(label(field, choice), set);
+                }
+                if (field == QuestSetting.BORDER_COLOR) menu.add(
+                    I18n.format("waymark.style.custom"),
+                    () -> prompt = QuestStyleMenu.colorPrompt(
+                        fontRendererObj,
+                        width,
+                        height,
+                        current == null ? Quest.AUTO_COLOR : current.getAsInt(),
+                        value -> overrides.add(field.key, value)));
             }
             return;
         }
@@ -201,7 +229,9 @@ final class QuestBatchScreen extends GuiScreen {
 
     @Override
     protected void keyTyped(char c, int key) {
-        if (key == Keyboard.KEY_ESCAPE) {
+        if (prompt != null) {
+            if (prompt.keyTyped(c, key)) prompt = null;
+        } else if (key == Keyboard.KEY_ESCAPE) {
             if (menu != null) menu = null;
             else mc.displayGuiScreen(parent);
         } else if (menu == null && !stale()) {

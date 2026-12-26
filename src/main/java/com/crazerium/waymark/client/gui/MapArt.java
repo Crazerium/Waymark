@@ -5,6 +5,8 @@ import net.minecraft.client.renderer.Tessellator;
 import org.lwjgl.opengl.GL11;
 
 import com.crazerium.waymark.client.QuestState;
+import com.crazerium.waymark.quest.Quest;
+import com.crazerium.waymark.quest.QuestShape;
 
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
@@ -72,7 +74,7 @@ final class MapArt {
 
     /** A dark keyline keeps connections readable on light illustrations. */
     static void path(double x, double y, double tx, double ty, double zoom, boolean done, boolean focused, int fromHalf,
-        int toHalf) {
+        int toHalf, QuestShape fromShape, QuestShape toShape) {
         double dx = tx - x, dy = ty - y;
         double length = Math.sqrt(dx * dx + dy * dy);
         if (length < 1) return;
@@ -82,10 +84,11 @@ final class MapArt {
         stroke(x, y, tx, ty, ux, uy, radius + 1, 0xD0070E1A);
         stroke(x, y, tx, ty, ux, uy, radius, tint);
 
-        double side = Math.max(Math.abs(ux), Math.abs(uy));
-        double gap = length - (fromHalf + toHalf) / side;
-        if (gap < 14 || zoom < 0.5) return;
-        double distance = fromHalf / side + gap * 0.58;
+        if (zoom < 0.5 || length < 14) return;
+        double start = fromShape.reach(ux, uy, fromHalf);
+        double gap = length - start - toShape.reach(-ux, -uy, toHalf);
+        if (gap < 14) return;
+        double distance = start + gap * 0.58;
         double tipX = x + ux * distance, tipY = y + uy * distance;
         double a = Math.min(5, 2.5 + zoom);
         for (int sign = -1; sign <= 1; sign += 2) {
@@ -130,31 +133,114 @@ final class MapArt {
         rect(x + size - 1, y + 1, 1, size - 2, tint);
     }
 
-    static void node(int cx, int cy, int half, QuestState state, boolean hovered, boolean selected, boolean found,
-        boolean dragging) {
+    /** Two neighboring triangles form a quad. For a star, pair the triangles on either side of each tip. */
+    private static void fill(QuestShape shape, int cx, int cy, int half, int top, int bottom) {
+        if (shape == QuestShape.SQUARE) {
+            if (top == bottom) tile(cx - half, cy - half, half * 2, top);
+            else gradient(cx - half, cy - half, 2 * half, 2 * half, top, bottom);
+            return;
+        }
+        Tessellator t = Tessellator.instance;
+        boolean solid = top == bottom;
+        if (solid) color(top);
+        for (int i = shape == QuestShape.STAR ? 1 : 0; i < shape.sides(); i += 2) {
+            if (!solid) color(shade(top, bottom, 0));
+            t.addVertex(cx, cy, 0);
+            for (int j = i; j <= i + 2; j++) {
+                int k = j > shape.sides() ? 1 : j;
+                double y = shape.y(k);
+                if (!solid) color(shade(top, bottom, y));
+                t.addVertex(cx + half * shape.x(k), cy + half * y, 0);
+            }
+        }
+    }
+
+    private static int shade(int top, int bottom, double y) {
+        int b = (int) ((1 + y) * 128), a = 256 - b;
+        int rb = ((top & 0xFF00FF) * a + (bottom & 0xFF00FF) * b) >>> 8;
+        int g = ((top & 0xFF00) * a + (bottom & 0xFF00) * b) >>> 8;
+        return 0xFF000000 | rb & 0xFF00FF | g & 0xFF00;
+    }
+
+    private static void fill(QuestShape shape, int cx, int cy, int half, int argb) {
+        fill(shape, cx, cy, half, argb, argb);
+    }
+
+    static void symbol(QuestShape shape, int cx, int cy) {
+        begin();
+        fill(shape, cx, cy, 6, 0xFF98DFF4);
+        fill(shape, cx, cy, 4, 0xFF284769);
+        end();
+    }
+
+    static void node(int cx, int cy, int half, QuestShape shape, int border, QuestState state, boolean hovered,
+        boolean selected, boolean found, boolean dragging) {
         int x = cx - half, y = cy - half, size = half * 2;
         int accent = state.color;
         if (state == QuestState.CLAIMABLE) {
             int gold = 194 + (int) (34 * Math.sin(System.currentTimeMillis() / 260.0));
             accent = 0xFFFF0041 | gold << 8;
         }
-        if (dragging) accent = 0xFFFFFFFF;
-        tile(x - 1, y + 1, size + 2, 0x90030A12);
+        int frame = border == Quest.AUTO_COLOR ? accent : 0xFF000000 | border;
+        if (dragging) frame = 0xFFFFFFFF;
+        fill(shape, cx, cy + 2, half + 1, 0x90030A12);
         if (hovered || selected || found || state == QuestState.CLAIMABLE) {
             int ring = selected ? 0xFF54EAFF : found ? 0xFFFFCC55 : hovered ? 0xFFFFFFFF : accent;
-            tile(x - 3, y - 3, size + 6, 0x44000000 | ring & 0xFFFFFF);
-            if (selected || found || hovered) tile(x - 2, y - 2, size + 4, ring);
+            fill(shape, cx, cy, half + 3, 0x44000000 | ring & 0xFFFFFF);
+            if (selected || found || hovered) fill(shape, cx, cy, half + 2, ring);
         }
-        tile(x - 1, y - 1, size + 2, 0xFF070F1D);
-        tile(x, y, size, accent);
-        gradient(x + 1, y + 1, size - 2, size - 2, hovered ? 0xFF455D76 : 0xFF293950, 0xFF111827);
-        if (half >= 8) {
-            rect(x + 2, y + 1, size - 4, 1, 0x55000000 | accent & 0xFFFFFF);
+        fill(shape, cx, cy, half + 1, 0xFF070F1D);
+        fill(shape, cx, cy, half, frame);
+        fill(shape, cx, cy, inside(shape, half), hovered ? 0xFF455D76 : 0xFF293950, 0xFF111827);
+        if (shape == QuestShape.SQUARE && half >= 8) {
+            rect(x + 2, y + 1, size - 4, 1, 0x55000000 | frame & 0xFFFFFF);
             rect(x + 2, y + size - 2, size - 4, 1, 0xFF080F1A);
         }
     }
 
-    static void badge(int x, int y, QuestState state) {
+    private static int inside(QuestShape shape, int half) {
+        return half - (shape == QuestShape.SQUARE || half < 8 ? 1 : 2);
+    }
+
+    private static boolean hasBadge(QuestState state, int half) {
+        return half >= 10 && (state == QuestState.COMPLETED || state == QuestState.CLAIMABLE);
+    }
+
+    /** Keep the badges attached to sloping edges at large zoom levels. */
+    private static int badgeOffset(QuestShape shape, int half) {
+        return shape == QuestShape.SQUARE ? half - 7 : Math.max(3, (int) Math.round(half * shape.iconScale) - 4);
+    }
+
+    static boolean hit(QuestShape shape, QuestState state, int half, double dx, double dy) {
+        if (shape.contains(dx, dy, half)) return true;
+        if (!hasBadge(state, half)) return false;
+        int start = badgeOffset(shape, half) - 1;
+        return dx >= start && dy >= start && dx < start + 9 && dy < start + 9;
+    }
+
+    static void overlay(int cx, int cy, int half, QuestShape shape, QuestState state, Quest quest, boolean link) {
+        int inside = inside(shape, half);
+        if (state == QuestState.LOCKED || state == QuestState.HIDDEN) fill(shape, cx, cy, inside, 0xA0000000);
+        if (state == QuestState.IN_PROGRESS) {
+            int r = Math.max(2, (int) (inside * shape.iconScale));
+            int width = (int) (2 * r * QuestState.fraction(quest));
+            rect(cx - r, cy + r - 2, 2 * r, 2, 0xC0070F1D);
+            rect(cx - r, cy + r - 2, width, 2, QuestState.IN_PROGRESS.color);
+        }
+        if (link) {
+            int offset = shape == QuestShape.SQUARE ? half - 1 : (int) Math.round(half * shape.iconScale) + 2;
+            rect(cx + offset - 4, cy - offset, 4, 4, 0xFF55AAFF);
+        }
+        if (hasBadge(state, half)) {
+            int offset = badgeOffset(shape, half);
+            badge(cx + offset, cy + offset, state);
+        } else if (half < 10 && quest.getBorderColor() != Quest.AUTO_COLOR
+            && (state == QuestState.COMPLETED || state == QuestState.CLAIMABLE)) {
+                rect(cx - 1, cy + inside - 2, 2, 2, state.color);
+            }
+    }
+
+    private static void badge(int x, int y, QuestState state) {
         tile(x - 1, y - 1, 9, 0xFF081221);
         if (state == QuestState.COMPLETED) {
             rect(x + 1, y + 3, 1, 1, 0xFF71F0B6);

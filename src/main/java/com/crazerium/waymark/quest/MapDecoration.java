@@ -1,6 +1,9 @@
 package com.crazerium.waymark.quest;
 
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 
 import com.crazerium.waymark.util.JsonUtil;
@@ -21,6 +24,18 @@ public final class MapDecoration {
     }
 
     public static final int MAX_TEXT = 160;
+    public static final List<Integer> PALETTE = Collections.unmodifiableList(
+        Arrays.asList(
+            0xFFFFFF,
+            0x58BFE9,
+            0x729BFF,
+            0xBB92F3,
+            0xF58ACD,
+            0xFF7474,
+            0xFFAC5C,
+            0xFFD072,
+            0x72DE9A,
+            0x98AABC));
     public final Kind kind;
     /** Top left, or start of a line. Width and height are signed offsets for line endpoints. */
     public final double x, y, w, h;

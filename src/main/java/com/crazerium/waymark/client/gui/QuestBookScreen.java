@@ -38,6 +38,8 @@ import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.QuestLayout;
 import com.crazerium.waymark.quest.QuestLink;
 import com.crazerium.waymark.quest.QuestObject;
+import com.crazerium.waymark.quest.QuestSetting;
+import com.crazerium.waymark.quest.QuestShape;
 import com.crazerium.waymark.quest.Reward;
 import com.crazerium.waymark.quest.Visibility;
 import com.crazerium.waymark.quest.reward.ChoiceReward;
@@ -283,6 +285,8 @@ public class QuestBookScreen extends GuiScreen {
         /** Index in the chapter's link list, or -1 for a quest. */
         final int linkIndex;
         final QuestState state;
+        QuestShape shape;
+        int border;
 
         Node(Quest quest, double x, double y, double size, int linkIndex) {
             this.quest = quest;
@@ -292,6 +296,8 @@ public class QuestBookScreen extends GuiScreen {
             this.link = linkIndex >= 0;
             this.linkIndex = linkIndex;
             this.state = QuestState.of(quest);
+            this.shape = quest.getShape();
+            this.border = quest.getBorderColor();
         }
 
         boolean sameAs(Node other) {
@@ -329,6 +335,13 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (drag == Drag.ART && !node.link && art.carries(node.quest))
             node = new Node(node.quest, node.x + art.dx(), node.y + art.dy(), node.size, -1);
+        if (menu instanceof QuestStyleMenu) {
+            QuestStyleMenu style = (QuestStyleMenu) menu;
+            if (style.targets(node.quest)) {
+                if (style.shape != null) node.shape = style.shape;
+                if (style.border != null) node.border = style.border;
+            }
+        }
         nodes.add(node);
     }
 
@@ -360,7 +373,8 @@ public class QuestBookScreen extends GuiScreen {
     private void refreshSelection(QuestBook book) {
         if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
         cancelDrag();
-        if (menu instanceof AlignmentMenu || menu instanceof DecorationEditor.StyleMenu) menu = null;
+        if (menu instanceof AlignmentMenu || menu instanceof DecorationEditor.StyleMenu
+            || menu instanceof QuestStyleMenu) menu = null;
         if (book != cachedBook) {
             selected.clear();
             clipboard.clear();
@@ -477,7 +491,7 @@ public class QuestBookScreen extends GuiScreen {
         for (int i = nodes.size() - 1; i >= 0; i--) {
             Node n = nodes.get(i);
             int half = halfSize(n);
-            if (Math.abs(mx - screenX(n)) <= half && Math.abs(my - screenY(n)) <= half) return n;
+            if (MapArt.hit(n.shape, n.state, half, mx - Math.round(screenX(n)), my - Math.round(screenY(n)))) return n;
         }
         return null;
     }
@@ -517,6 +531,7 @@ public class QuestBookScreen extends GuiScreen {
         // While the quest window or a menu is open the map behind it must not react to the mouse.
         if (menu instanceof AlignmentMenu) ((AlignmentMenu) menu).previewAt(mx, my);
         if (menu instanceof DecorationEditor.StyleMenu) ((DecorationEditor.StyleMenu) menu).previewAt(mx, my);
+        if (menu instanceof QuestStyleMenu) ((QuestStyleMenu) menu).previewAt(mx, my);
         boolean blocked = questView != null || menu != null || prompt != null;
         int hx = blocked ? -1 : mx;
         int hy = blocked ? -1 : my;
@@ -638,6 +653,8 @@ public class QuestBookScreen extends GuiScreen {
             }
             String text;
             if (menu instanceof AlignmentMenu) text = I18n.format("waymark.align.hint");
+            else if (menu instanceof QuestStyleMenu)
+                text = I18n.format("waymark.style.hint", ((QuestStyleMenu) menu).count());
             else if (selected.size() > 1) text = I18n.format("waymark.batch.selected", selected.size())
                 + (clipboard.isEmpty() ? "" : " | " + I18n.format("waymark.edit.copied", clipboard.size()));
             else if (!clipboard.isEmpty())
@@ -875,7 +892,9 @@ public class QuestBookScreen extends GuiScreen {
                     done,
                     from == hoveredNode || n == hoveredNode,
                     halfSize(from),
-                    halfSize(n));
+                    halfSize(n),
+                    from.shape,
+                    n.shape);
             }
         }
 
@@ -896,6 +915,8 @@ public class QuestBookScreen extends GuiScreen {
                 cx,
                 cy,
                 half,
+                n.shape,
+                n.border,
                 state,
                 n == hoveredNode,
                 isSelected(n),
@@ -906,33 +927,30 @@ public class QuestBookScreen extends GuiScreen {
         for (Node n : visible) {
             int cx = (int) Math.round(screenX(n)), cy = (int) Math.round(screenY(n));
             int half = halfSize(n);
-            QuestState state = n.state;
             ItemStack icon = n.quest.getIcon();
+            double iconHalf = (half - 2) * n.shape.iconScale;
+            GL11.glPushMatrix();
+            GL11.glTranslated(cx, cy, 0);
             if (icon != null) {
-                double scale = (half * 2 - 4) / 16.0;
-                GL11.glPushMatrix();
-                GL11.glTranslated(cx, cy, 0);
-                GL11.glScaled(scale, scale, 1);
+                GL11.glScaled(iconHalf / 8, iconHalf / 8, 1);
                 GuiUtil.item(icon, -8, -8);
-                GL11.glPopMatrix();
             } else {
-                drawCenteredString(fontRendererObj, "?", cx, cy - 4, 0xFFFFFF);
+                double scale = Math.min(1, iconHalf / 4);
+                GL11.glScaled(scale, scale, 1);
+                drawCenteredString(fontRendererObj, "?", 0, -4, 0xFFFFFF);
             }
-
-            if (state == QuestState.LOCKED || state == QuestState.HIDDEN)
-                GuiUtil.rect(cx - half + 1, cy - half + 1, half * 2 - 2, half * 2 - 2, 0xA0000000);
-            if (state == QuestState.IN_PROGRESS) {
-                int barW = (int) ((half * 2 - 2) * QuestState.fraction(n.quest));
-                GuiUtil.rect(cx - half + 1, cy + half - 3, barW, 2, QuestState.IN_PROGRESS.color);
-            }
-            // A link is marked with a small corner so players know the quest lives in another chapter.
-            if (n.link) GuiUtil.rect(cx + half - 5, cy - half + 1, 4, 4, 0xFF55AAFF);
+            GL11.glPopMatrix();
         }
         MapArt.begin();
         for (Node n : visible) {
-            int half = halfSize(n);
-            if (half >= 10 && (n.state == QuestState.COMPLETED || n.state == QuestState.CLAIMABLE))
-                MapArt.badge((int) Math.round(screenX(n)) + half - 7, (int) Math.round(screenY(n)) + half - 7, n.state);
+            MapArt.overlay(
+                (int) Math.round(screenX(n)),
+                (int) Math.round(screenY(n)),
+                halfSize(n),
+                n.shape,
+                n.state,
+                n.quest,
+                n.link);
         }
         MapArt.end();
         if (drag == Drag.CONNECT && dragMoved && dragNode != null) {
@@ -997,7 +1015,7 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (menu != null) {
             ContextMenu clicked = menu;
-            if (clicked instanceof AlignmentMenu && button != 0) menu = null;
+            if ((clicked instanceof AlignmentMenu || clicked instanceof QuestStyleMenu) && button != 0) menu = null;
             else if (!clicked.mouseClicked(mx, my)) {
                 // A command may have opened a submenu.
                 if (menu == clicked) menu = null;
@@ -1301,6 +1319,7 @@ public class QuestBookScreen extends GuiScreen {
                 () -> ClientQuests.sendEdit(BookEdits.addLink(chapter, copied, x, y)));
         } else if (node.link) {
             int index = node.linkIndex;
+            addStyleActions(node, mx, my);
             menu.add(
                 I18n.format("waymark.edit.remove_link"),
                 () -> ClientQuests.sendEdit(BookEdits.deleteLink(chapter, index)));
@@ -1314,6 +1333,7 @@ public class QuestBookScreen extends GuiScreen {
                 menu.add("§c" + I18n.format("waymark.delete.menu", count), this::confirmDeleteSelection);
             }
             menu.add(I18n.format("waymark.edit.edit_quest"), () -> editQuest(quest));
+            addStyleActions(node, mx, my);
             menu.add(I18n.format("waymark.edit.copy_quests", count), () -> copy(quest));
             menu.add(I18n.format("waymark.edit.copy_link"), () -> linkClipboard = quest.getId());
             visibilityToggle(menu, quest, Visibility.NEVER, "waymark.edit.hide_editor_only");
@@ -1322,6 +1342,22 @@ public class QuestBookScreen extends GuiScreen {
                 I18n.format("waymark.edit.delete_quest"),
                 I18n.format("waymark.edit.confirm"),
                 () -> ClientQuests.sendEdit(BookEdits.deleteQuest(quest)));
+        }
+    }
+
+    private void addStyleActions(Node node, int mx, int my) {
+        Set<Quest> targets = !node.link && selected.contains(node.quest) ? new LinkedHashSet<>(selected)
+            : Collections.singleton(node.quest);
+        QuestBook book = node.quest.getBook();
+        int version = book.getVersion();
+        for (QuestSetting field : new QuestSetting[] { QuestSetting.SHAPE, QuestSetting.BORDER_COLOR }) {
+            String label = I18n.format((node.link ? "waymark.style.link." : "waymark.batch.") + field.key);
+            if (targets.size() > 1) label += " (" + targets.size() + ")";
+            menu.add("§b" + label + "...", () -> {
+                if (isEditing() && book == ClientQuests.getBook() && version == book.getVersion()) {
+                    menu = new QuestStyleMenu(this, mx, my, targets, field, dialog -> prompt = dialog);
+                }
+            });
         }
     }
 

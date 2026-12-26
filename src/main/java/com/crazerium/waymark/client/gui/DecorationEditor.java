@@ -206,10 +206,9 @@ final class DecorationEditor {
         }
         if (d.kind != Kind.IMAGE) menu.add(I18n.format("waymark.art.color"), () -> {
             StyleMenu colors = new StyleMenu(mx, my, chapter, d, true);
-            int[] rgb = { 0xFFFFFF, 0x58BFE9, 0x729BFF, 0xBB92F3, 0xF58ACD, 0xFF7474, 0xFFAC5C, 0xFFD072, 0x72DE9A,
-                0x98AABC };
-            for (int i = 0; i < rgb.length; i++)
-                colors.option(I18n.format("waymark.art.color." + i), d.style(d.text, rgb[i], d.opacity, d.size));
+            for (int i = 0; i < MapDecoration.PALETTE.size(); i++) colors.option(
+                I18n.format("waymark.art.color." + i),
+                d.style(d.text, MapDecoration.PALETTE.get(i), d.opacity, d.size));
             map.openMenu(colors);
         });
         menu.add(I18n.format("waymark.background.opacity") + "  " + d.opacity + "%", () -> {

@@ -143,6 +143,40 @@ class EditHistoryTest {
     }
 
     @Test
+    void changingStylesTogetherRestoresEachQuestsOwnShapeAndColor() {
+        a.setShape(QuestShape.DIAMOND);
+        b.setBorderColor(0x003366);
+        b.addDependency(a);
+        QuestLink link = second.addLink(b, 5, 6);
+        JsonObject style = new JsonObject();
+        style.addProperty("shape", "star");
+        style.addProperty("border_color", 0xC95A0E);
+        roundTrip(BookEdits.updateQuests(Arrays.asList(a, b), style));
+        assertEquals(QuestShape.STAR, a.getShape());
+        assertEquals(
+            0xC95A0E,
+            link.getQuest()
+                .getBorderColor());
+        assertEquals(QuestShape.SQUARE, c.getShape());
+        assertEquals(Quest.AUTO_COLOR, c.getBorderColor());
+        assertEquals(Collections.singletonList(a), b.getDependencies());
+        JsonObject reset = new JsonObject();
+        reset.addProperty("border_color", Quest.AUTO_COLOR);
+        roundTrip(BookEdits.updateQuests(Collections.singleton(a), reset));
+        assertEquals(QuestShape.STAR, a.getShape());
+        assertFalse(
+            a.toJson()
+                .has("border_color"));
+        assertEquals(0xC95A0E, b.getBorderColor());
+        edit(BookEdits.history(false));
+        edit(BookEdits.history(false));
+        assertEquals(QuestShape.DIAMOND, a.getShape());
+        assertEquals(Quest.AUTO_COLOR, a.getBorderColor());
+        assertEquals(QuestShape.SQUARE, b.getShape());
+        assertEquals(0x003366, b.getBorderColor());
+    }
+
+    @Test
     void movesAndBranchingHistory() {
         edit(BookEdits.moveQuest(a, 2, 3));
         edit(BookEdits.moveQuest(a, 4, 5));

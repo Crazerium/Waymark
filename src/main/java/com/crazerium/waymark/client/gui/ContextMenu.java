@@ -10,6 +10,8 @@ import net.minecraft.item.ItemStack;
 
 import org.lwjgl.opengl.GL11;
 
+import com.crazerium.waymark.quest.QuestShape;
+
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 
@@ -29,6 +31,7 @@ class ContextMenu {
         final String confirmLabel;
         final Runnable action;
         int swatch;
+        QuestShape shape;
         boolean armed;
 
         Item(ItemStack icon, String label, String confirmLabel, Runnable action) {
@@ -62,6 +65,12 @@ class ContextMenu {
         items.add(item);
     }
 
+    void addShape(String label, QuestShape shape, Runnable action) {
+        Item item = new Item(null, label, null, action);
+        item.shape = shape;
+        items.add(item);
+    }
+
     void addDangerous(String label, String confirmLabel, Runnable action) {
         items.add(new Item(null, label, confirmLabel, action));
     }
@@ -74,7 +83,7 @@ class ContextMenu {
         boolean icons = false;
         w = 0;
         for (Item item : items) {
-            icons |= item.icon != null || item.swatch != 0;
+            icons |= item.icon != null || item.swatch != 0 || item.shape != null;
             w = Math.max(w, font.getStringWidth(item.label));
             if (item.confirmLabel != null) w = Math.max(w, font.getStringWidth(item.confirmLabel));
         }
@@ -93,6 +102,7 @@ class ContextMenu {
             int iy = y + 2 + i * ITEM_H;
             if (GuiUtil.inside(mx, my, x, iy, w, ITEM_H)) GuiUtil.rect(x + 1, iy, w - 2, ITEM_H, 0x40FFFFFF);
             if (item.swatch != 0) GuiUtil.frame(x + 5, iy + 2, 10, 10, item.swatch, 0xFF09121D);
+            if (item.shape != null) MapArt.symbol(item.shape, x + 10, iy + 7);
             if (item.icon != null) {
                 GL11.glPushMatrix();
                 GL11.glTranslated(x + 4, iy + 1, 0);
