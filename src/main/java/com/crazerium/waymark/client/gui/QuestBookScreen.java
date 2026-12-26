@@ -1,6 +1,7 @@
 package com.crazerium.waymark.client.gui;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -67,6 +68,8 @@ public class QuestBookScreen extends GuiScreen {
     private double panX, panY, zoom = 1;
     private int listScroll;
     private QuestView questView;
+    private QuestSearchScreen search;
+    private long highlightedQuest, highlightUntil;
 
     /** What a held left mouse button on the map is doing. */
     private enum Drag {
@@ -113,7 +116,7 @@ public class QuestBookScreen extends GuiScreen {
     private int listX, listY, listH, canvasX, canvasY, canvasW, canvasH;
     /** Current width of the chapter list; it animates between folded and open when not pinned. */
     private int listW = LIST_COLLAPSED;
-    private int pinX;
+    private int pinX, searchX;
 
     @Override
     public void initGui() {
@@ -162,6 +165,28 @@ public class QuestBookScreen extends GuiScreen {
 
     void openQuest(Quest quest) {
         questView = new QuestView(this, quest);
+    }
+
+    private void openSearch() {
+        if (ClientQuests.getBook() == null || ClientQuests.getProgress() == null) return;
+        if (search == null) search = new QuestSearchScreen(this, false, this::locateQuest);
+        mc.displayGuiScreen(search);
+    }
+
+    private void locateQuest(Quest quest, boolean details) {
+        closeQuest();
+        selectChapter(quest.getChapter());
+        int index = quest.getBook()
+            .getChapters()
+            .indexOf(chapter);
+        listScroll = Math.max(0, index * ROW - (listH - ROW) / 2);
+        zoom = Math.max(1, zoom);
+        panX = -quest.getX() * GRID * zoom;
+        panY = -quest.getY() * GRID * zoom;
+        highlightedQuest = quest.getId();
+        highlightUntil = System.currentTimeMillis() + 2500;
+        if (details) openQuest(quest);
+        playClick();
     }
 
     static boolean isEditing() {
@@ -411,6 +436,7 @@ public class QuestBookScreen extends GuiScreen {
         drawDefaultBackground();
         fontRendererObj.drawStringWithShadow(I18n.format("waymark.gui.title"), MARGIN, MARGIN + 4, 0xFFFFFF);
         pinX = MARGIN + fontRendererObj.getStringWidth(I18n.format("waymark.gui.title")) + 6;
+        searchX = pinX + (AppEng.available() ? 38 : 16);
 
         QuestBook book = ClientQuests.getBook();
         if (book == null || ClientQuests.getProgress() == null) {
@@ -446,6 +472,9 @@ public class QuestBookScreen extends GuiScreen {
         }
         drawPinButton(hx, hy);
         drawMeButton(hx, hy);
+        if (GuiUtil.searchButton(searchX, MARGIN, hx, hy)) {
+            showTooltip(Collections.singletonList(I18n.format("waymark.search.open")), mx, my);
+        }
 
         if (questView != null) {
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
@@ -508,8 +537,7 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     private void drawHeader(QuestBook book, int mx, int my) {
-        // Text starts after the title and pin, which a folded chapter list no longer pushes aside.
-        int textX = Math.max(canvasX, pinX + (AppEng.available() ? 38 : 18));
+        int textX = Math.max(canvasX, searchX + 18);
         int right = width - MARGIN;
         editButtonW = 0;
         if (ClientQuests.canEdit()) {
@@ -529,11 +557,12 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (!editMode && chapter != null) {
             int[] done = chapterCompletion(chapter);
-            if (done[1] > 0) fontRendererObj.drawString(
-                I18n.format("waymark.gui.chapter_completion", done[0], done[1], done[0] * 100 / done[1]),
-                textX,
-                MARGIN + 4,
-                0xC0C0C0);
+            if (done[1] > 0) {
+                String label = I18n.format("waymark.gui.chapter_completion", done[0], done[1], done[0] * 100 / done[1]);
+                if (fontRendererObj.getStringWidth(label) > right - textX) label = done[0] + "/" + done[1];
+                if (fontRendererObj.getStringWidth(label) <= right - textX)
+                    fontRendererObj.drawString(label, textX, MARGIN + 4, 0xC0C0C0);
+            }
         }
         if (editMode) {
             right = editButtonX;
@@ -773,6 +802,8 @@ public class QuestBookScreen extends GuiScreen {
                 float pulse = (float) (0.6 + 0.4 * Math.sin(System.currentTimeMillis() / 200.0));
                 border = 0xFF000000 | ((int) (0xFF * pulse) << 16) | ((int) (0xCC * pulse) << 8);
             }
+            if (!n.link && q.getId() == highlightedQuest && System.currentTimeMillis() < highlightUntil)
+                GuiUtil.rect(cx - half - 3, cy - half - 3, half * 2 + 6, half * 2 + 6, 0xFFFFCC55);
             if (isSelected(n)) GuiUtil.rect(cx - half - 2, cy - half - 2, half * 2 + 4, half * 2 + 4, 0xFF55DDFF);
             GuiUtil.frame(cx - half, cy - half, half * 2, half * 2, n == hoveredNode ? 0xFF303040 : 0xFF1A1A24, border);
 
@@ -863,6 +894,10 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (questView != null) {
             questView.mouseClicked(mx, my, button);
+            return;
+        }
+        if (button == 0 && GuiUtil.inside(mx, my, searchX, MARGIN, 14, 14)) {
+            openSearch();
             return;
         }
         if (AppEng.available() && isShiftKeyDown() && GuiUtil.inside(mx, my, pinX + 16, MARGIN + 1, 18, 12)) {
@@ -1207,6 +1242,10 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (key == Keyboard.KEY_ESCAPE && questView != null) {
             closeQuest();
+            return;
+        }
+        if (menu == null && drag == Drag.NONE && isCtrlKeyDown() && key == Keyboard.KEY_F) {
+            if (!Keyboard.isRepeatEvent()) openSearch();
             return;
         }
         // History also works in a quest's detail view and after deleting the last chapter.

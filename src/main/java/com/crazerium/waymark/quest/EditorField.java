@@ -19,7 +19,9 @@ public final class EditorField {
         /** A list of items with their counts. */
         ITEM_LIST,
         /** A fluid name; the editor can also take it from a fluid container. */
-        FLUID
+        FLUID,
+        /** A quest id, entered directly or selected from the quest book. */
+        QUEST
     }
 
     public final String key;
@@ -47,6 +49,10 @@ public final class EditorField {
 
     public static EditorField fluid(String key, String def) {
         return new EditorField(key, Kind.FLUID, new JsonPrimitive(def));
+    }
+
+    public static EditorField quest(String key) {
+        return new EditorField(key, Kind.QUEST, new JsonPrimitive(""));
     }
 
     public static EditorField item(String key) {

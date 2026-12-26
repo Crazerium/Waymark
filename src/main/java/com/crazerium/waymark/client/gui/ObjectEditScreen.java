@@ -18,9 +18,13 @@ import net.minecraftforge.fluids.IFluidContainerItem;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
+import com.crazerium.waymark.client.ClientQuests;
 import com.crazerium.waymark.quest.EditorField;
+import com.crazerium.waymark.quest.Quest;
+import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.RewardType;
 import com.crazerium.waymark.quest.TaskType;
+import com.crazerium.waymark.util.Ids;
 import com.crazerium.waymark.util.JsonUtil;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -56,7 +60,6 @@ public class ObjectEditScreen extends GuiScreen {
 
     private ItemPicker picker;
     private ItemStack tooltipStack;
-    private boolean fluidHint;
     private int px, py, pw, ph;
 
     /** {@code onSave} gets the edited JSON; it is not called on cancel. */
@@ -152,10 +155,9 @@ public class ObjectEditScreen extends GuiScreen {
         textFields.clear();
         int y = py + 24;
         for (EditorField f : fields) {
-            if (f.kind == EditorField.Kind.TEXT || f.kind == EditorField.Kind.INTEGER
-                || f.kind == EditorField.Kind.FLUID) {
-                // Fluid fields leave room for the "take from container" button.
-                int fw = pw - LABEL_W - 10 - (f.kind == EditorField.Kind.FLUID ? 20 : 0);
+            if (texts.containsKey(f.key)) {
+                boolean hasButton = f.kind == EditorField.Kind.FLUID || f.kind == EditorField.Kind.QUEST;
+                int fw = pw - LABEL_W - 10 - (hasButton ? 20 : 0);
                 GuiTextField field = new GuiTextField(fontRendererObj, px + LABEL_W, y + 3, fw, 14);
                 field.setMaxStringLength(2000);
                 field.setText(texts.get(f.key));
@@ -188,7 +190,8 @@ public class ObjectEditScreen extends GuiScreen {
     @Override
     public void drawScreen(int mx, int my, float partialTicks) {
         tooltipStack = null;
-        fluidHint = false;
+        String fieldHint = null;
+        String footer = I18n.format("waymark.edit.slot_help");
         drawDefaultBackground();
         int hx = picker == null ? mx : -1, hy = picker == null ? my : -1;
         GuiUtil.frame(px, py, pw, ph, 0xF0101018, 0xFF8090B0);
@@ -229,7 +232,17 @@ public class ObjectEditScreen extends GuiScreen {
                         .drawTextBox();
                     int bx = px + pw - 26;
                     GuiUtil.button(fontRendererObj, bx, y + 2, 16, 16, "§b⇩", hx, hy);
-                    if (GuiUtil.inside(hx, hy, bx, y + 2, 16, 16)) fluidHint = true;
+                    if (GuiUtil.inside(hx, hy, bx, y + 2, 16, 16)) fieldHint = "waymark.edit.fluid_from_container";
+                    break;
+                }
+                case QUEST: {
+                    GuiTextField field = textFields.get(f.key);
+                    field.drawTextBox();
+                    if (GuiUtil.searchButton(px + pw - 25, y + 3, hx, hy)) fieldHint = "waymark.search.open";
+                    QuestBook book = ClientQuests.getBook();
+                    Quest target = book == null ? null : book.getQuest(Ids.parse(field.getText()));
+                    footer = target == null ? I18n.format("waymark.search.open")
+                        : GuiUtil.colorCodes(QuestSearch.title(target));
                     break;
                 }
                 default:
@@ -242,7 +255,8 @@ public class ObjectEditScreen extends GuiScreen {
         int by = py + ph - 22;
         GuiUtil.button(fontRendererObj, px + pw - 140, by, 64, 16, I18n.format("waymark.edit.save"), hx, hy);
         GuiUtil.button(fontRendererObj, px + pw - 72, by, 64, 16, I18n.format("gui.cancel"), hx, hy);
-        if (picker == null) fontRendererObj.drawString(I18n.format("waymark.edit.slot_help"), px + 8, by + 4, 0x808080);
+        if (picker == null)
+            fontRendererObj.drawString(GuiUtil.trim(fontRendererObj, footer, pw - 154), px + 8, by + 4, 0xAABBDD);
 
         if (picker != null) {
             picker.draw(fontRendererObj, width, height, mx, my);
@@ -250,11 +264,8 @@ public class ObjectEditScreen extends GuiScreen {
         }
         super.drawScreen(mx, my, partialTicks);
         if (tooltipStack != null) renderToolTip(tooltipStack, mx, my);
-        else if (fluidHint) drawHoveringText(
-            java.util.Collections.singletonList(I18n.format("waymark.edit.fluid_from_container")),
-            mx,
-            my,
-            fontRendererObj);
+        else if (fieldHint != null)
+            drawHoveringText(java.util.Collections.singletonList(I18n.format(fieldHint)), mx, my, fontRendererObj);
     }
 
     private int maxSlots() {
@@ -313,6 +324,12 @@ public class ObjectEditScreen extends GuiScreen {
                     }
                     break;
                 }
+                case QUEST:
+                    if (button == 0 && GuiUtil.inside(mx, my, px + pw - 25, y + 3, 14, 14)) {
+                        pickQuest(f);
+                        return;
+                    }
+                    break;
                 case FLUID:
                     if (GuiUtil.inside(mx, my, px + pw - 26, y + 2, 16, 16)) picker = new ItemPicker(stack -> {
                         String name = fluidName(stack);
@@ -328,6 +345,14 @@ public class ObjectEditScreen extends GuiScreen {
         int by = py + ph - 22;
         if (GuiUtil.inside(mx, my, px + pw - 140, by, 64, 16)) save();
         else if (GuiUtil.inside(mx, my, px + pw - 72, by, 64, 16)) mc.displayGuiScreen(parent);
+    }
+
+    private void pickQuest(EditorField field) {
+        mc.displayGuiScreen(new QuestSearchScreen(this, true, (quest, details) -> {
+            // Returning from search recreates the text fields in initGui.
+            textFields.get(field.key)
+                .setText(Ids.format(quest.getId()));
+        }));
     }
 
     /** The registry name of the fluid in a container (bucket, cell, tank), or null if it holds none. */
@@ -383,9 +408,16 @@ public class ObjectEditScreen extends GuiScreen {
             return;
         }
         if (key == Keyboard.KEY_ESCAPE) {
-            if (picker != null) picker = null;
-            else mc.displayGuiScreen(parent);
+            mc.displayGuiScreen(parent);
             return;
+        }
+        if (isCtrlKeyDown() && key == Keyboard.KEY_F) {
+            for (EditorField field : fields) {
+                if (field.kind == EditorField.Kind.QUEST) {
+                    if (!Keyboard.isRepeatEvent()) pickQuest(field);
+                    return;
+                }
+            }
         }
         for (EditorField f : fields) {
             GuiTextField field = textFields.get(f.key);

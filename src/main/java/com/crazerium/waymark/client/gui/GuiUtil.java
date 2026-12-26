@@ -44,6 +44,18 @@ final class GuiUtil {
         return hover;
     }
 
+    static boolean searchButton(int x, int y, int mx, int my) {
+        boolean hover = inside(mx, my, x, y, 14, 14);
+        frame(x, y, 14, 14, hover ? 0xFF4A5A80 : 0xFF303848, hover ? 0xFFFFFFFF : 0xFF8090B0);
+        int color = hover ? 0xFFFFFFFF : 0xFFCCE0FF;
+        rect(x + 4, y + 3, 4, 1, color);
+        rect(x + 4, y + 8, 4, 1, color);
+        rect(x + 3, y + 4, 1, 4, color);
+        rect(x + 8, y + 4, 1, 4, color);
+        for (int i = 8; i <= 10; i++) rect(x + i, y + i, 2, 2, color);
+        return hover;
+    }
+
     /** Draws a 16x16 item with its top-left corner at (x, y). Leaves depth testing off. */
     static void item(ItemStack stack, int x, int y) {
         if (stack == null || stack.getItem() == null) return;

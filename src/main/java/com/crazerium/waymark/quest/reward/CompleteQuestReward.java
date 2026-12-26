@@ -34,7 +34,7 @@ public class CompleteQuestReward extends Reward {
 
     @Override
     public List<EditorField> editorFields() {
-        return Arrays.asList(EditorField.text("quest", ""));
+        return Arrays.asList(EditorField.quest("quest"));
     }
 
     public Quest getTarget() {

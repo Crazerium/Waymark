@@ -32,11 +32,18 @@ public enum QuestState {
         this.color = color;
     }
 
+    /** Shared by the map and search. Visibility alone does not require checking the player's claimed rewards. */
+    public static boolean isVisible(Quest quest, TeamProgress progress) {
+        Visibility visibility = quest.getVisibility();
+        if (progress == null || visibility == Visibility.NEVER) return false;
+        if (visibility == Visibility.ALWAYS || progress.isCompleted(quest)) return true;
+        return visibility == Visibility.UNLOCKED && progress.isUnlocked(quest);
+    }
+
     public static QuestState of(Quest quest) {
         TeamProgress progress = ClientQuests.getProgress();
         if (progress == null) return LOCKED;
-        Visibility visibility = quest.getVisibility();
-        if (visibility == Visibility.NEVER) return HIDDEN;
+        if (!isVisible(quest, progress)) return HIDDEN;
         if (progress.isCompleted(quest)) {
             UUID player = ClientQuests.playerId();
             for (Reward reward : quest.getRewards()) {
@@ -44,8 +51,7 @@ public enum QuestState {
             }
             return COMPLETED;
         }
-        if (visibility == Visibility.COMPLETED) return HIDDEN;
-        if (!progress.isUnlocked(quest)) return visibility == Visibility.UNLOCKED ? HIDDEN : LOCKED;
+        if (quest.getVisibility() == Visibility.ALWAYS && !progress.isUnlocked(quest)) return LOCKED;
         for (Task task : quest.getTasks()) {
             if (progress.getProgress(task) > 0) return IN_PROGRESS;
         }
