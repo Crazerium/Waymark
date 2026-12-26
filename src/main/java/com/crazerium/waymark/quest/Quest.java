@@ -216,11 +216,12 @@ public class Quest extends QuestObject {
         if (quest != this && !dependencies.contains(quest.getId())) dependencies.add(quest.getId());
     }
 
-    /** Removes a dependency by id, also one that points at a deleted quest. Returns true if it was there. */
-    boolean removeDependencyId(long id) {
+    /** Also removes hidden line flags for prerequisites that no longer exist. */
+    boolean removeDependencies(Set<Long> ids) {
+        if (!dependencies.removeAll(ids)) return false;
+        hiddenLines.removeAll(ids);
         getBook().markChanged();
-        hiddenLines.remove(id);
-        return dependencies.remove(Long.valueOf(id));
+        return true;
     }
 
     public void removeDependency(Quest quest) {

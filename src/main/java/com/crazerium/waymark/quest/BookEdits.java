@@ -3,6 +3,7 @@ package com.crazerium.waymark.quest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -37,6 +38,7 @@ public final class BookEdits {
     public static final String MOVE_LINK = "move_link";
     public static final String CREATE_QUEST = "create_quest";
     public static final String DELETE_QUEST = "delete_quest";
+    public static final String DELETE_QUESTS = "delete_quests";
     public static final String DELETE_LINK = "delete_link";
     public static final String TOGGLE_DEPENDENCY = "toggle_dependency";
     public static final String UPDATE_QUEST = "update_quest";
@@ -176,6 +178,10 @@ public final class BookEdits {
         return op;
     }
 
+    public static JsonObject deleteQuests(Collection<Quest> quests) {
+        return selected(DELETE_QUESTS, quests);
+    }
+
     public static JsonObject deleteLink(Chapter chapter, int index) {
         JsonObject op = op(DELETE_LINK);
         op.addProperty("chapter", Ids.format(chapter.getId()));
@@ -299,19 +305,20 @@ public final class BookEdits {
                 changed.add(chapter);
                 break;
             }
-            case DELETE_QUEST: {
-                Quest quest = quest(book, op, "quest");
-                long id = quest.getId();
-                quest.getChapter()
-                    .removeQuest(quest);
-                changed.add(quest.getChapter());
-                // Nothing may keep pointing at the deleted quest.
-                for (Chapter chapter : book.getChapters()) {
-                    if (chapter.removeLinksTo(id)) changed.add(chapter);
-                    for (Quest other : chapter.getQuests()) {
-                        if (other.removeDependencyId(id)) changed.add(chapter);
-                    }
+            case DELETE_QUEST:
+            case DELETE_QUESTS: {
+                // Resolve the entire selection before unregistering the first quest, task or reward.
+                List<Quest> quests = DELETE_QUESTS.equals(name) ? selection(book, op)
+                    : Collections.singletonList(quest(book, op, "quest"));
+                Chapter source = quests.get(0)
+                    .getChapter();
+                Set<Long> removed = new HashSet<>();
+                for (Quest q : quests) {
+                    removed.add(q.getId());
+                    source.removeQuest(q);
                 }
+                changed.add(source);
+                removeReferences(book, removed, changed);
                 break;
             }
             case DELETE_LINK: {
@@ -382,12 +389,7 @@ public final class BookEdits {
                 Set<Long> removed = new HashSet<>();
                 for (Quest quest : chapter.getQuests()) removed.add(quest.getId());
                 book.removeChapter(chapter);
-                for (Chapter other : book.getChapters()) {
-                    for (long id : removed) {
-                        if (other.removeLinksTo(id)) changed.add(other);
-                        for (Quest q : other.getQuests()) if (q.removeDependencyId(id)) changed.add(other);
-                    }
-                }
+                removeReferences(book, removed, changed);
                 break;
             }
             case MOVE_CHAPTER: {
@@ -408,6 +410,17 @@ public final class BookEdits {
         }
         book.markChanged();
         return changed;
+    }
+
+    /** Scan the remaining links and dependencies once for the whole deletion. */
+    private static void removeReferences(QuestBook book, Set<Long> removed, Set<Chapter> changed) {
+        if (removed.isEmpty()) return;
+        for (Chapter chapter : book.getChapters()) {
+            if (chapter.removeLinksTo(removed)) changed.add(chapter);
+            for (Quest q : chapter.getQuests()) {
+                if (q.removeDependencies(removed)) changed.add(chapter);
+            }
+        }
     }
 
     /** True if {@code quest} depends on {@code target}, directly or through other quests. */

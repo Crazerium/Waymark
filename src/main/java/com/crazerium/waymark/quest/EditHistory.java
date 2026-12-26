@@ -2,6 +2,8 @@ package com.crazerium.waymark.quest;
 
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -60,12 +62,18 @@ public final class EditHistory {
     }
 
     private final QuestBook book;
+    private final int byteLimit;
     private final Deque<Entry> undo = new ArrayDeque<>();
     private final Deque<Entry> redo = new ArrayDeque<>();
     private int bytes;
 
     public EditHistory(QuestBook book) {
+        this(book, MAX_BYTES);
+    }
+
+    EditHistory(QuestBook book, int byteLimit) {
         this.book = book;
+        this.byteLimit = byteLimit;
     }
 
     /** Called after permission checks and id allocation. Requests cannot supply their own inverse or restore data. */
@@ -75,17 +83,23 @@ public final class EditHistory {
         if (BookEdits.REDO.equals(name)) return step(author, redo, undo, true);
 
         JsonObject inverse = inverse(name, request);
+        Entry entry = null;
+        if (BookEdits.DELETE_QUESTS.equals(name)) {
+            // Refuse the whole deletion if its undo step would be evicted immediately.
+            entry = new Entry(author, inverse, request);
+            if (entry.size() > byteLimit) return new Result(null, null, "delete_too_large");
+        }
         Set<Chapter> changed = BookEdits.apply(book, request);
         // Applying a layout twice or choosing values the whole group already has must preserve redo.
         if (changed.isEmpty() && (BookEdits.ALIGN_QUESTS.equals(name) || BookEdits.UPDATE_QUESTS.equals(name)))
             return new Result(null, null, null);
         if (inverse.equals(request)) return new Result(request, changed, null);
-        Entry entry = new Entry(author, inverse, request);
+        if (entry == null) entry = new Entry(author, inverse, request);
         while (!redo.isEmpty()) bytes -= redo.pop()
             .size();
         undo.push(entry);
         bytes += entry.size();
-        while (undo.size() > MAX_STEPS || bytes > MAX_BYTES) bytes -= undo.removeLast()
+        while (undo.size() > MAX_STEPS || bytes > byteLimit) bytes -= undo.removeLast()
             .size();
         return new Result(request, changed, undo.isEmpty() ? "too_large" : null);
     }
@@ -146,15 +160,18 @@ public final class EditHistory {
             }
             case BookEdits.DELETE_QUEST: {
                 Quest q = BookEdits.quest(book, op, "quest");
-                Set<Long> removed = new HashSet<>();
-                removed.add(q.getId());
-                return snapshotDeletion(q.getChapter(), removed);
+                return snapshotDeletion(q.getChapter(), Collections.singletonList(q));
+            }
+            case BookEdits.DELETE_QUESTS: {
+                List<Quest> quests = BookEdits.selection(book, op);
+                return snapshotDeletion(
+                    quests.get(0)
+                        .getChapter(),
+                    quests);
             }
             case BookEdits.DELETE_CHAPTER: {
                 Chapter chapter = BookEdits.chapter(book, op);
-                Set<Long> removed = new HashSet<>();
-                for (Quest q : chapter.getQuests()) removed.add(q.getId());
-                return snapshotDeletion(chapter, removed);
+                return snapshotDeletion(chapter, chapter.getQuests());
             }
             case BookEdits.MOVE_QUEST_TO_CHAPTER:
                 return snapshot(
@@ -205,7 +222,9 @@ public final class EditHistory {
         }
     }
 
-    private JsonObject snapshotDeletion(Chapter source, Set<Long> removed) {
+    private JsonObject snapshotDeletion(Chapter source, Collection<Quest> quests) {
+        Set<Long> removed = new HashSet<>();
+        for (Quest q : quests) removed.add(q.getId());
         Set<Chapter> affected = new LinkedHashSet<>();
         affected.add(source);
         for (Chapter chapter : book.getChapters()) {

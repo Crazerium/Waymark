@@ -3,6 +3,7 @@ package com.crazerium.waymark.quest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import net.minecraft.item.ItemStack;
 
@@ -91,9 +92,8 @@ public class Chapter extends QuestObject {
         return quest;
     }
 
-    /** Removes every link to the given quest. Returns true if there was one. */
-    boolean removeLinksTo(long questId) {
-        return links.removeIf(link -> link.getQuestId() == questId);
+    boolean removeLinksTo(Set<Long> questIds) {
+        return links.removeIf(link -> questIds.contains(link.getQuestId()));
     }
 
     public Quest createQuest(double x, double y) {
@@ -118,7 +118,7 @@ public class Chapter extends QuestObject {
         if (from.book != book || !from.quests.remove(quest)) throw new IllegalArgumentException("Invalid quest move");
         quest.setChapter(this);
         quests.add(quest);
-        removeLinksTo(quest.getId());
+        removeLinksTo(Collections.singleton(quest.getId()));
     }
 
     JsonObject properties() {

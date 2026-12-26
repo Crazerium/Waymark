@@ -1160,6 +1160,7 @@ public class QuestBookScreen extends GuiScreen {
             if (count > 1) {
                 menu.add(I18n.format("waymark.batch.menu", count), this::editSelection);
                 menu.add(I18n.format("waymark.align.menu", count), this::alignSelection);
+                menu.add("§c" + I18n.format("waymark.delete.menu", count), this::confirmDeleteSelection);
             }
             menu.add(I18n.format("waymark.edit.edit_quest"), () -> editQuest(quest));
             menu.add(I18n.format("waymark.edit.copy_quests", count), () -> copy(quest));
@@ -1174,7 +1175,7 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     private boolean canEditSelection() {
-        return isEditing() && selected.size() > 1
+        return isEditing() && !selected.isEmpty()
             && cachedBook != null
             && cachedBook == ClientQuests.getBook()
             && cachedBook.getVersion() == cachedBookVersion;
@@ -1182,6 +1183,10 @@ public class QuestBookScreen extends GuiScreen {
 
     private void editSelection() {
         if (canEditSelection()) mc.displayGuiScreen(new QuestBatchScreen(this, selected));
+    }
+
+    private void confirmDeleteSelection() {
+        if (canEditSelection()) mc.displayGuiScreen(new QuestDeleteScreen(this, selected));
     }
 
     private void alignSelection() {
@@ -1240,7 +1245,12 @@ public class QuestBookScreen extends GuiScreen {
             else return false;
             return true;
         }
-        if (drag != Drag.NONE || chapter == null || !isCtrlKeyDown()) return false;
+        if (drag != Drag.NONE || chapter == null) return false;
+        if (key == Keyboard.KEY_DELETE && !selected.isEmpty()) {
+            if (!Keyboard.isRepeatEvent()) confirmDeleteSelection();
+            return true;
+        }
+        if (!isCtrlKeyDown()) return false;
         if (selected.size() > 1 && (key == Keyboard.KEY_E || key == Keyboard.KEY_L)) {
             if (!Keyboard.isRepeatEvent()) {
                 if (key == Keyboard.KEY_E) editSelection();
