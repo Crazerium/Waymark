@@ -14,6 +14,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,9 +26,12 @@ import com.crazerium.waymark.network.BookSync;
 import com.crazerium.waymark.network.MessageBlob;
 import com.crazerium.waymark.network.MessageEditRequest;
 import com.crazerium.waymark.progress.TeamProgress;
+import com.crazerium.waymark.quest.task.ItemTask;
 import com.crazerium.waymark.util.Ids;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+
+import cpw.mods.fml.common.registry.WaymarkTestItems;
 
 class EditHistoryTest {
 
@@ -174,6 +180,82 @@ class EditHistoryTest {
         assertEquals(Quest.AUTO_COLOR, a.getBorderColor());
         assertEquals(QuestShape.SQUARE, b.getShape());
         assertEquals(0x003366, b.getBorderColor());
+    }
+
+    @Test
+    void catalogDropCreatesLocalizedNonConsumingTaskAndLinkInOneUndoStep() {
+        Item machine = WaymarkTestItems.MACHINE;
+        ItemStack sample = new ItemStack(machine, 64, 42).setStackDisplayName("Mixer");
+        long id = book.newId();
+        JsonObject op = BookEdits.createItemQuest(first, 4.5, -2, sample, 128, c);
+        op.addProperty("id", Ids.format(id));
+        op.getAsJsonObject("data")
+            .getAsJsonArray("tasks")
+            .get(0)
+            .getAsJsonObject()
+            .addProperty("id", Ids.format(book.newId()));
+        assertEquals(64, sample.stackSize);
+        roundTrip(op);
+        Quest created = book.getQuest(id);
+        assertEquals(4.5, created.getX());
+        assertEquals(-2, created.getY());
+        assertEquals(Collections.singletonList(c), created.getDependencies());
+        assertEquals(
+            1,
+            created.getTasks()
+                .size());
+        ItemTask task = (ItemTask) created.getTasks()
+            .get(0);
+        assertTrue(task.isAutoDetected());
+        assertEquals(128, task.getCount());
+        assertTrue(
+            task.getFilter()
+                .matches(sample));
+        assertFalse(
+            task.getFilter()
+                .matches(new ItemStack(machine, 1, 42)));
+        assertEquals(
+            42,
+            created.getIcon()
+                .getItemDamage());
+        assertEquals(1, created.getIcon().stackSize);
+        assertEquals("Mixer", created.getDisplayTitle());
+        assertTrue(
+            created.getTitle()
+                .isEmpty());
+    }
+
+    @Test
+    void catalogDropWithoutLinkOrNbtNeedsNoSpecialMatching() {
+        ItemStack sample = new ItemStack(WaymarkTestItems.MACHINE, 16, 5);
+        JsonObject op = BookEdits.createItemQuest(first, 1, 2, sample, 1, null);
+        assertFalse(op.has("dependency"));
+        JsonObject task = op.getAsJsonObject("data")
+            .getAsJsonArray("tasks")
+            .get(0)
+            .getAsJsonObject();
+        assertFalse(task.has("match_nbt"));
+        assertFalse(
+            task.getAsJsonObject("item")
+                .has("count"));
+        assertEquals(
+            5,
+            task.getAsJsonObject("item")
+                .get("damage")
+                .getAsInt());
+        assertEquals(16, sample.stackSize);
+        assertThrows(IllegalArgumentException.class, () -> BookEdits.createItemQuest(first, 0, 0, sample, 0, null));
+    }
+
+    @Test
+    void staleSourceDoesNotLeaveAnOrphanQuestOrUndoStep() {
+        JsonObject op = BookEdits.createQuest(first, 2, 1);
+        op.addProperty("id", Ids.format(book.newId()));
+        op.addProperty("dependency", Ids.format(book.newId()));
+        JsonObject before = BookSync.write(book);
+        assertThrows(IllegalArgumentException.class, () -> history.apply(author, op));
+        assertEquals(before, BookSync.write(book));
+        assertEquals("nothing_to_undo", history.apply(author, BookEdits.history(false)).feedback);
     }
 
     @Test

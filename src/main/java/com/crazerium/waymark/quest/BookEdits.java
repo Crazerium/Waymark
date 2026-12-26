@@ -12,6 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import net.minecraft.item.ItemStack;
+
 import com.crazerium.waymark.util.Ids;
 import com.crazerium.waymark.util.JsonUtil;
 import com.google.gson.JsonArray;
@@ -194,6 +196,27 @@ public final class BookEdits {
         return op;
     }
 
+    /** A catalog drop uses the first task's localized name and icon. The catalog stack stays untouched. */
+    public static JsonObject createItemQuest(Chapter chapter, double x, double y, ItemStack stack, int count,
+        Quest prerequisite) {
+        if (stack == null || stack.getItem() == null || count < 1) throw new IllegalArgumentException("Invalid item");
+        ItemStack sample = stack.copy();
+        sample.stackSize = 1;
+        JsonObject task = new JsonObject();
+        task.addProperty("type", BuiltinTypes.ITEM_TASK.getId());
+        task.add("item", JsonUtil.writeStack(sample));
+        task.addProperty("count", count);
+        task.addProperty("consume", false);
+        if (sample.hasTagCompound()) task.addProperty("match_nbt", true);
+        JsonArray tasks = new JsonArray();
+        tasks.add(task);
+        JsonObject data = new JsonObject();
+        data.add("tasks", tasks);
+        JsonObject op = createQuest(chapter, x, y, data);
+        if (prerequisite != null) op.addProperty("dependency", Ids.format(prerequisite.getId()));
+        return op;
+    }
+
     public static JsonObject deleteQuest(Quest quest) {
         JsonObject op = op(DELETE_QUEST);
         op.addProperty("quest", Ids.format(quest.getId()));
@@ -329,9 +352,12 @@ public final class BookEdits {
                 Chapter chapter = chapter(book, op);
                 long id = Ids.parse(JsonUtil.getString(op, "id", ""));
                 if (id == Ids.NONE || book.get(id) != null) throw new IllegalArgumentException("Bad new quest id");
+                // Resolve before registration so a stale drag cannot leave a partial, unconnected quest.
+                Quest prerequisite = op.has("dependency") ? quest(book, op, "dependency") : null;
                 Quest created = chapter.createQuest(id, coord(op, "x"), coord(op, "y"));
                 JsonObject data = JsonUtil.getObject(op, "data");
                 if (data != null) created.reload(data);
+                if (prerequisite != null) created.addDependency(prerequisite);
                 changed.add(chapter);
                 break;
             }

@@ -60,6 +60,7 @@ public class QuestBookScreen extends GuiScreen {
     /** Width of the folded chapter list: just the chapter icons. */
     private static final int LIST_COLLAPSED = 24;
     private static final int ROW = 20;
+    private static final int CATALOG_BUTTON = 28;
     /** Screen pixels per quest position unit at zoom 1. */
     static final int GRID = 28;
     /** Node size in pixels for a size 1 quest at zoom 1. */
@@ -88,6 +89,7 @@ public class QuestBookScreen extends GuiScreen {
         /** Ctrl+drag starting on empty space selects original quests inside the rectangle. */
         SELECT,
         ART,
+        ITEM,
         /** Edit mode: dragging a chapter in the list to a new position. */
         CHAPTER
     }
@@ -98,6 +100,13 @@ public class QuestBookScreen extends GuiScreen {
     private Node dragNode;
     private final DecorationEditor art = new DecorationEditor(this);
     private final DependencyPath linePath = new DependencyPath();
+    private QuestItemPanel itemPanel;
+    private int catalogX = -1;
+    private ItemStack draggedItem;
+    private int itemCount;
+    /** A Ctrl-drag ending on empty space reserves this position until an item is picked. */
+    private Node pendingFrom;
+    private double pendingX, pendingY;
     private final Set<Quest> selected = new LinkedHashSet<>();
     /** The first entry is the anchor placed at the paste position. References stay local to this book screen. */
     private final List<Quest> clipboard = new ArrayList<>();
@@ -135,7 +144,12 @@ public class QuestBookScreen extends GuiScreen {
         boolean pinned = ClientSettings.isChapterListPinned();
         // A pinned list takes its own column; an unpinned one only keeps its folded strip and opens over the map.
         if (pinned) listW = LIST_FULL;
-        layoutCanvas(listX + (pinned ? LIST_FULL : LIST_COLLAPSED) + 4, listY, width - MARGIN, height - MARGIN);
+        int right = width - MARGIN;
+        if (itemPanel != null) {
+            itemPanel.blur();
+            right = itemPanel.layout(fontRendererObj, right, listY, listH);
+        }
+        layoutCanvas(listX + (pinned ? LIST_FULL : LIST_COLLAPSED) + 4, listY, right, height - MARGIN);
         if (questView != null) questView.layout();
     }
 
@@ -226,6 +240,7 @@ public class QuestBookScreen extends GuiScreen {
     @Override
     public void updateScreen() {
         if (prompt != null) prompt.tick();
+        if (itemPanel != null) itemPanel.tick();
     }
 
     void closeQuest() {
@@ -368,6 +383,8 @@ public class QuestBookScreen extends GuiScreen {
         art.cancel();
         drag = Drag.NONE;
         dragNode = null;
+        draggedItem = null;
+        pendingFrom = null;
         dragMoved = false;
     }
 
@@ -530,6 +547,7 @@ public class QuestBookScreen extends GuiScreen {
             art.clearCopy();
             menu = null;
         }
+        if (itemPanel != null && (!isEditing() || chapter == null || !Recipes.available())) closeCatalog();
 
         // While the quest window or a menu is open the map behind it must not react to the mouse.
         if (menu instanceof AlignmentMenu) ((AlignmentMenu) menu).previewAt(mx, my);
@@ -541,6 +559,7 @@ public class QuestBookScreen extends GuiScreen {
         int hy = blocked ? -1 : my;
         drawHeader(book, hx, hy);
         updateListWidth(hx, hy);
+        if (itemPanel != null) itemPanel.draw(this, drag == Drag.NONE ? hx : -1, hy, pendingFrom != null);
         if (ClientSettings.isChapterListPinned()) {
             drawChapterList(book, hx, hy);
             drawCanvas(hx, hy);
@@ -559,6 +578,7 @@ public class QuestBookScreen extends GuiScreen {
         if (backgroundX >= 0 && GuiUtil.backgroundButton(backgroundX, MARGIN, hx, hy)) {
             showTooltip(Collections.singletonList(I18n.format("waymark.background.menu")), mx, my);
         }
+        if (drag == Drag.ITEM && !onCanvas(mx, my)) GuiUtil.item(draggedItem, mx - 8, my - 8);
 
         if (questView != null) {
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
@@ -623,6 +643,7 @@ public class QuestBookScreen extends GuiScreen {
     private void drawHeader(QuestBook book, int mx, int my) {
         int textX = Math.max(canvasX, searchX + 18);
         backgroundX = -1;
+        catalogX = -1;
         int right = width - MARGIN;
         editButtonW = 0;
         if (ClientQuests.canEdit()) {
@@ -655,8 +676,32 @@ public class QuestBookScreen extends GuiScreen {
                 backgroundX = searchX + 16;
                 textX = Math.max(textX, backgroundX + 18);
             }
+            if (chapter != null && Recipes.available() && right - searchX >= CATALOG_BUTTON + 40) {
+                catalogX = right - CATALOG_BUTTON - 4;
+                right = catalogX;
+                if (GuiUtil.button(
+                    fontRendererObj,
+                    catalogX,
+                    MARGIN,
+                    CATALOG_BUTTON,
+                    14,
+                    itemPanel != null ? "§bNEI" : "NEI",
+                    mx,
+                    my)) {
+                    List<String> info = new ArrayList<>();
+                    info.add(I18n.format("waymark.nei.open"));
+                    int wrap = Math.min(244, catalogX - 28);
+                    for (String key : new String[] { "waymark.nei.help", "waymark.nei.link" }) {
+                        for (Object line : fontRendererObj.listFormattedStringToWidth(I18n.format(key), wrap))
+                            info.add("§7" + line);
+                    }
+                    showTooltip(info, mx, my);
+                }
+            }
             String text;
-            if (menu instanceof AlignmentMenu) text = I18n.format("waymark.align.hint");
+            if (pendingFrom != null) text = I18n.format("waymark.nei.link_hint");
+            else if (drag == Drag.ITEM) text = I18n.format("waymark.nei.help");
+            else if (menu instanceof AlignmentMenu) text = I18n.format("waymark.align.hint");
             else if (menu instanceof LineStyleMenu) text = ((LineStyleMenu) menu).title();
             else if (menu instanceof QuestStyleMenu)
                 text = I18n.format("waymark.style.hint", ((QuestStyleMenu) menu).count());
@@ -671,7 +716,7 @@ public class QuestBookScreen extends GuiScreen {
                 String help = GuiUtil.trim(fontRendererObj, text, right - textX - 8);
                 fontRendererObj.drawString(help, textX, MARGIN + 4, 0xFFCC66);
             }
-            if (drag == Drag.NONE && GuiUtil.inside(mx, my, textX, MARGIN, width - MARGIN - textX, 14)) {
+            if (drag == Drag.NONE && GuiUtil.inside(mx, my, textX, MARGIN, right - textX, 14)) {
                 List<String> lines = new ArrayList<>();
                 int wrap = Math.min(290, width - 32);
                 for (String key : new String[] { "select", "batch", "art", "background", "move", "connect", "copy",
@@ -1000,6 +1045,7 @@ public class QuestBookScreen extends GuiScreen {
             float lineWidth = (float) Math.max(1, 2 * zoom * GuiUtil.guiScale());
             GuiUtil.line(screenX(dragNode), screenY(dragNode), lastMouseX, lastMouseY, lineWidth, 0xFFFFCC00);
         }
+        if (pendingFrom != null || drag == Drag.ITEM && onCanvas(mx, my)) drawItemPlacement(nodes, mx, my);
         if (drag == Drag.SELECT && dragMoved) {
             int x = Math.min(dragStartX, lastMouseX), y = Math.min(dragStartY, lastMouseY);
             int w = Math.abs(lastMouseX - dragStartX) + 1, h = Math.abs(lastMouseY - dragStartY) + 1;
@@ -1058,6 +1104,10 @@ public class QuestBookScreen extends GuiScreen {
     @Override
     protected void mouseClicked(int mx, int my, int button) {
         super.mouseClicked(mx, my, button);
+        if (button == 1 && drag == Drag.ITEM) {
+            cancelDrag();
+            return;
+        }
         if (ClientQuests.getBook() == null || drag != Drag.NONE) return;
         if (prompt != null) {
             if (prompt.mouseClicked(mx, my, button)) prompt = null;
@@ -1076,6 +1126,26 @@ public class QuestBookScreen extends GuiScreen {
         if (questView != null) {
             questView.mouseClicked(mx, my, button);
             return;
+        }
+        if (button == 0 && catalogX >= 0 && GuiUtil.inside(mx, my, catalogX, MARGIN, CATALOG_BUTTON, 14)) {
+            toggleCatalog();
+            return;
+        }
+        if (itemPanel != null) {
+            if (itemPanel.contains(mx, my)) {
+                ItemStack stack = itemPanel.click(mx, my, button);
+                if (stack != null && isEditing()) {
+                    drag = Drag.ITEM;
+                    draggedItem = stack;
+                    itemCount = 1;
+                }
+                return;
+            }
+            itemPanel.blur();
+            if (pendingFrom != null) {
+                pendingFrom = null;
+                return;
+            }
         }
         if (button == 0 && GuiUtil.inside(mx, my, searchX, MARGIN, 14, 14)) {
             openSearch();
@@ -1106,6 +1176,7 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (ClientQuests.canEdit() && GuiUtil.inside(mx, my, editButtonX, MARGIN, editButtonW, 14)) {
             editMode = !editMode;
+            if (itemPanel != null) closeCatalog();
             selected.clear();
             clipboard.clear();
             art.clearCopy();
@@ -1167,7 +1238,7 @@ public class QuestBookScreen extends GuiScreen {
 
     @Override
     protected void mouseClickMove(int mx, int my, int button, long timeSinceClick) {
-        if (drag == Drag.NONE) return;
+        if (drag == Drag.NONE || drag == Drag.ITEM) return;
         if (drag == Drag.PAN) {
             panX += mx - lastMouseX;
             panY += my - lastMouseY;
@@ -1193,6 +1264,13 @@ public class QuestBookScreen extends GuiScreen {
         dragNode = null;
         List<Chapter> chapters = book.getChapters();
 
+        if (finished == Drag.ITEM) {
+            if (onCanvas(mx, my)) placeItem(snap(worldX(mx)), snap(worldY(my)));
+            else if (pendingFrom != null && itemPanel.itemAt(mx, my) == draggedItem) placeItem(pendingX, pendingY);
+            draggedItem = null;
+            pendingFrom = null;
+            return;
+        }
         if (finished == Drag.ART) {
             boolean commit = dragMoved && GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH);
             if (commit) art.drag(mx - dragStartX, my - dragStartY, isShiftKeyDown());
@@ -1267,7 +1345,102 @@ public class QuestBookScreen extends GuiScreen {
             // Dragging from A to B makes B require A (or removes that requirement).
             if (to != null && to.quest != from.quest)
                 ClientQuests.sendEdit(BookEdits.toggleDependency(to.quest, from.quest));
+            else if (to == null && onCanvas(mx, my) && isEditing() && Recipes.available()) beginItemLink(from, mx, my);
         }
+    }
+
+    private boolean onCanvas(int mx, int my) {
+        return GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH)
+            && !GuiUtil.inside(mx, my, listX, listY, listW, listH);
+    }
+
+    private void toggleCatalog() {
+        if (itemPanel != null) closeCatalog();
+        else if (isEditing() && chapter != null && Recipes.available()) {
+            itemPanel = new QuestItemPanel();
+            initGui();
+            itemPanel.focus();
+        }
+        playClick();
+    }
+
+    private void closeCatalog() {
+        cancelDrag();
+        itemPanel.blur();
+        itemPanel = null;
+        initGui();
+    }
+
+    private void beginItemLink(Node from, int mx, int my) {
+        pendingX = snap(worldX(mx));
+        pendingY = snap(worldY(my));
+        if (!freePosition(nodes(), pendingX, pendingY)) return;
+        if (itemPanel == null) toggleCatalog();
+        else itemPanel.focus();
+        pendingFrom = from;
+        // Opening the sidebar narrows the map. Keep the chosen point visible without changing its world position.
+        int edge = (int) Math.round(NODE * zoom / 2) + 4;
+        double x = mapX(pendingX);
+        panX += Math.max(canvasX + edge, Math.min(canvasX + canvasW - edge, x)) - x;
+    }
+
+    /** Check the snapped location, including links, at any map zoom. */
+    private static boolean freePosition(List<Node> nodes, double x, double y) {
+        for (Node node : nodes) {
+            double spacing = (node.size + 1) * NODE / (2.0 * GRID);
+            if (Math.abs(node.x - x) < spacing && Math.abs(node.y - y) < spacing) return false;
+        }
+        return true;
+    }
+
+    private void placeItem(double x, double y) {
+        if (!canEditMap() || chapter == null || !freePosition(nodes(), x, y)) return;
+        Quest source = pendingFrom == null ? null : pendingFrom.quest;
+        ClientQuests.sendEdit(BookEdits.createItemQuest(chapter, x, y, draggedItem, itemCount, source));
+        playClick();
+    }
+
+    private void drawItemPlacement(List<Node> nodes, int mx, int my) {
+        boolean moving = draggedItem != null && onCanvas(mx, my);
+        double x = moving ? snap(worldX(mx)) : pendingX, y = moving ? snap(worldY(my)) : pendingY;
+        int cx = (int) Math.round(mapX(x)), cy = (int) Math.round(mapY(y));
+        int half = Math.max(4, (int) Math.round(NODE * zoom / 2));
+        boolean valid = freePosition(nodes, x, y);
+        if (pendingFrom != null) {
+            GuiUtil.line(
+                screenX(pendingFrom),
+                screenY(pendingFrom),
+                cx,
+                cy,
+                (float) Math.max(1, 2 * zoom * GuiUtil.guiScale()),
+                0xFFFFCC00);
+        }
+        MapArt.begin();
+        MapArt.node(
+            cx,
+            cy,
+            half,
+            QuestShape.SQUARE,
+            valid ? 0x72DE9A : 0xFF6060,
+            QuestState.AVAILABLE,
+            false,
+            false,
+            false,
+            false);
+        MapArt.end();
+        ItemStack preview = draggedItem == null ? itemPanel.itemAt(mx, my) : draggedItem;
+        if (preview == null) drawCenteredString(fontRendererObj, "+", cx, cy - 4, 0xFFCC66);
+        else {
+            double scale = (half - 2) / 8.0;
+            GL11.glPushMatrix();
+            GL11.glTranslated(cx, cy, 0);
+            GL11.glScaled(scale, scale, 1);
+            GuiUtil.item(preview, -8, -8);
+            GL11.glPopMatrix();
+        }
+        if (!valid)
+            drawCenteredString(fontRendererObj, I18n.format("waymark.nei.occupied"), cx, cy + half + 3, 0xFF6666);
+        else if (draggedItem != null) drawCenteredString(fontRendererObj, "×" + itemCount, cx, cy + half + 3, 0xFFFFFF);
     }
 
     private static boolean isAltKeyDown() {
@@ -1437,8 +1610,11 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     private boolean canEditSelection() {
-        return isEditing() && !selected.isEmpty()
-            && cachedBook != null
+        return canEditMap() && !selected.isEmpty();
+    }
+
+    private boolean canEditMap() {
+        return isEditing() && cachedBook != null
             && cachedBook == ClientQuests.getBook()
             && cachedBook.getVersion() == cachedBookVersion;
     }
@@ -1521,6 +1697,7 @@ public class QuestBookScreen extends GuiScreen {
     private boolean mapShortcut(int key) {
         if (key == Keyboard.KEY_ESCAPE) {
             if (drag != Drag.NONE) cancelDrag();
+            else if (itemPanel != null) closeCatalog();
             else if (!selected.isEmpty()) selected.clear();
             else return false;
             return true;
@@ -1553,8 +1730,7 @@ public class QuestBookScreen extends GuiScreen {
         }
         int mx = Mouse.getX() * width / mc.displayWidth;
         int my = height - Mouse.getY() * height / mc.displayHeight - 1;
-        boolean onMap = GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH)
-            && !GuiUtil.inside(mx, my, listX, listY, listW, listH);
+        boolean onMap = onCanvas(mx, my);
         if (key == Keyboard.KEY_C) {
             Node hovered = onMap ? nodeAt(nodes(), mx, my) : null;
             if (!selected.isEmpty()) copy(
@@ -1586,6 +1762,11 @@ public class QuestBookScreen extends GuiScreen {
         int my = height - Mouse.getEventY() * height / mc.displayHeight - 1;
         if (questView != null) {
             questView.scroll(wheel > 0 ? -1 : 1);
+        } else if (drag == Drag.ITEM) {
+            int step = isCtrlKeyDown() ? 10 : 1;
+            itemCount = Math.max(1, Math.min(999999, itemCount + (wheel > 0 ? step : -step)));
+        } else if (itemPanel != null && itemPanel.contains(mx, my)) {
+            itemPanel.turn(wheel > 0 ? -1 : 1);
         } else if (GuiUtil.inside(mx, my, listX, listY, listW, listH)) {
             listScroll += wheel > 0 ? -ROW : ROW;
         } else if (drag == Drag.NONE && chapter != null && GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH)) {
@@ -1619,6 +1800,18 @@ public class QuestBookScreen extends GuiScreen {
             closeQuest();
             return;
         }
+        if (isEditing() && menu == null && questView == null && drag == Drag.NONE) {
+            if (key == Keyboard.KEY_I && isCtrlKeyDown() && Recipes.available() && chapter != null) {
+                if (!Keyboard.isRepeatEvent()) toggleCatalog();
+                return;
+            }
+            if (key == Keyboard.KEY_ESCAPE && pendingFrom != null) {
+                pendingFrom = null;
+                itemPanel.blur();
+                return;
+            }
+            if (itemPanel != null && itemPanel.keyTyped(c, key)) return;
+        }
         if (menu == null && drag == Drag.NONE && isCtrlKeyDown() && key == Keyboard.KEY_F) {
             if (!Keyboard.isRepeatEvent()) openSearch();
             return;
@@ -1646,6 +1839,7 @@ public class QuestBookScreen extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
+        if (itemPanel != null) itemPanel.blur();
         cancelDrag();
         saveView();
     }
