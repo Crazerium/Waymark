@@ -70,6 +70,11 @@ class TextPrompt {
         field.updateCursorCounter();
     }
 
+    void selectAll() {
+        field.setCursorPositionEnd();
+        field.setSelectionPos(0);
+    }
+
     private boolean accept() {
         if (swatch != null && swatch.applyAsInt(field.getText()) < 0) return false;
         onAccept.accept(field.getText());

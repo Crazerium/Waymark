@@ -89,7 +89,7 @@ public enum QuestSetting {
     }
 
     /** Reject the entire request before any quest is changed, including unknown or mistyped fields. */
-    static Map<QuestSetting, JsonPrimitive> parse(JsonObject data) {
+    static Map<QuestSetting, JsonPrimitive> parse(JsonObject data, QuestBook book) {
         if (data == null || data.entrySet()
             .isEmpty()) throw new IllegalArgumentException("No quest settings");
         Map<QuestSetting, JsonPrimitive> patch = new EnumMap<>(QuestSetting.class);
@@ -103,6 +103,11 @@ public enum QuestSetting {
                 long seconds = Long.parseLong(value.getAsString());
                 if (seconds < 0 || seconds > Long.MAX_VALUE / 1000)
                     throw new IllegalArgumentException("Bad repeat cooldown");
+            } else if (setting == SIZE && !setting.choices.contains(value)) {
+                // A brush may sample a non-preset size from a BetterQuesting import.
+                double size = value.isNumber() ? value.getAsDouble() : Double.NaN;
+                if (!Double.isFinite(size) || size <= 0 || !knownSize(book, size))
+                    throw new IllegalArgumentException("Bad size");
             } else if (setting == BORDER_COLOR) {
                 if (!value.isNumber()) throw new IllegalArgumentException("Bad border color");
                 int rgb = Integer.parseInt(value.getAsString());
@@ -113,5 +118,12 @@ public enum QuestSetting {
         if (patch.size() != data.entrySet()
             .size()) throw new IllegalArgumentException("Unknown quest setting");
         return patch;
+    }
+
+    private static boolean knownSize(QuestBook book, double size) {
+        for (Chapter chapter : book.getChapters()) {
+            for (Quest quest : chapter.getQuests()) if (quest.getSize() == size) return true;
+        }
+        return false;
     }
 }

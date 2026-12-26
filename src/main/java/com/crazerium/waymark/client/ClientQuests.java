@@ -56,8 +56,7 @@ public final class ClientQuests {
     public static void applyEdit(JsonObject op) {
         if (book == null) return;
         if ("history_status".equals(JsonUtil.getString(op, "op", ""))) {
-            historyMessage = "waymark.edit.history." + JsonUtil.getString(op, "message", "");
-            historyMessageUntil = System.currentTimeMillis() + 2000;
+            editorMessage("waymark.edit.history." + JsonUtil.getString(op, "message", ""));
             return;
         }
         try {
@@ -69,6 +68,11 @@ public final class ClientQuests {
 
     public static String historyMessage() {
         return System.currentTimeMillis() < historyMessageUntil ? historyMessage : null;
+    }
+
+    public static void editorMessage(String key) {
+        historyMessage = key;
+        historyMessageUntil = System.currentTimeMillis() + 2000;
     }
 
     /** Null until the server has sent the book. */

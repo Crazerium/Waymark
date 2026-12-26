@@ -284,7 +284,7 @@ public final class BookEdits {
             }
             case UPDATE_QUESTS: {
                 List<Quest> quests = selection(book, op);
-                Map<QuestSetting, JsonPrimitive> patch = QuestSetting.parse(JsonUtil.getObject(op, "settings"));
+                Map<QuestSetting, JsonPrimitive> patch = QuestSetting.parse(JsonUtil.getObject(op, "settings"), book);
                 for (Quest q : quests) {
                     for (Map.Entry<QuestSetting, JsonPrimitive> field : patch.entrySet()) {
                         if (field.getKey()

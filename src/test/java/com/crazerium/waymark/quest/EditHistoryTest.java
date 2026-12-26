@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.crazerium.waymark.client.ClientQuests;
+import com.crazerium.waymark.client.QuestTemplates;
 import com.crazerium.waymark.io.QuestBookStorage;
 import com.crazerium.waymark.network.BookSync;
 import com.crazerium.waymark.network.MessageBlob;
@@ -180,6 +181,115 @@ class EditHistoryTest {
         assertEquals(Quest.AUTO_COLOR, a.getBorderColor());
         assertEquals(QuestShape.SQUARE, b.getShape());
         assertEquals(0x003366, b.getBorderColor());
+    }
+
+    @Test
+    void templateInstancesAreIndependentAndReplayAsSingleCreations(@TempDir File directory) throws IOException {
+        b.setTitle("Mixer");
+        b.setSubtitle("LV");
+        b.setDescription(Arrays.asList("Первая страница", "Second"));
+        b.setShape(QuestShape.DIAMOND);
+        b.setSize(1.75);
+        b.setBorderColor(0x4290FE);
+        b.setOptional(true);
+        b.setRepeatable(true);
+        b.setRepeatCooldown(400);
+        b.addDependency(a);
+        b.setLineHidden(a, true);
+        b.setLineStyle(a, new LineStyle(LineStyle.Kind.CURVED, 0xFF88CC, 3));
+        ItemTask task = b.addTask(BuiltinTypes.ITEM_TASK);
+        task.setCount(42);
+        task.getFilter()
+            .setItems(Collections.singletonList(new ItemStack(WaymarkTestItems.MACHINE, 1, 7)));
+        b.addReward(BuiltinTypes.XP_REWARD)
+            .setAmount(50);
+        b.addReward(BuiltinTypes.COMPLETE_QUEST_REWARD)
+            .setTarget(a);
+        JsonObject before = BookSync.write(book);
+        File file = new File(directory, "templates.json");
+        new QuestTemplates(file).save("Смеситель", new QuestTemplates.Entry(b));
+        assertEquals(before, BookSync.write(book));
+        b.setTitle("Edited after saving");
+        task.setCount(99);
+        QuestTemplates.Entry template = new QuestTemplates(file).get("Смеситель");
+        assertEquals(
+            7,
+            template.icon()
+                .getItemDamage());
+        assertEquals(1, template.taskCount());
+        assertEquals(2, template.rewardCount());
+        for (int i = 0; i < 2; i++) {
+            JsonObject op = template.create(second, 4 + i * 2, -3);
+            JsonObject data = op.getAsJsonObject("data");
+            for (String key : Arrays.asList("id", "x", "y", "dependencies", "hidden_lines", "line_styles"))
+                assertFalse(data.has(key));
+            long id = book.newId();
+            op.addProperty("id", Ids.format(id));
+            for (String key : Arrays.asList("tasks", "rewards")) {
+                for (com.google.gson.JsonElement e : data.getAsJsonArray(key)) {
+                    assertFalse(
+                        e.getAsJsonObject()
+                            .has("id"));
+                    e.getAsJsonObject()
+                        .addProperty("id", Ids.format(book.newId()));
+                }
+            }
+            roundTrip(op);
+            Quest q = book.getQuest(id);
+            assertEquals(4 + i * 2, q.getX());
+            assertEquals(-3, q.getY());
+            assertEquals("Mixer", q.getTitle());
+            assertEquals(b.getDescription(), q.getDescription());
+            assertTrue(q.isOptional() && q.isRepeatable());
+            assertEquals(400, q.getRepeatCooldown());
+            assertTrue(
+                q.getDependencies()
+                    .isEmpty());
+            assertEquals(QuestShape.DIAMOND, q.getShape());
+            assertEquals(0x4290FE, q.getBorderColor());
+            assertEquals(1.75, q.getSize());
+            assertEquals(
+                42,
+                q.getTasks()
+                    .get(0)
+                    .getMaxProgress());
+            assertEquals(
+                2,
+                q.getRewards()
+                    .size());
+            assertEquals(
+                Ids.format(a.getId()),
+                q.toJson()
+                    .getAsJsonArray("rewards")
+                    .get(1)
+                    .getAsJsonObject()
+                    .get("quest")
+                    .getAsString());
+        }
+        first.removeQuest(a);
+        assertTrue(template.hasMissingTarget(book));
+        assertThrows(IllegalArgumentException.class, () -> template.create(second, 0, 0));
+    }
+
+    @Test
+    void templateLibraryPersistsRenamesAndDeletesWithoutChangingPlacedQuests(@TempDir File directory)
+        throws IOException {
+        File file = new File(directory, "templates.json");
+        QuestTemplates templates = new QuestTemplates(file);
+        templates.save("A", new QuestTemplates.Entry(a));
+        templates.save("B", new QuestTemplates.Entry(b));
+        assertThrows(IllegalArgumentException.class, () -> templates.rename("A", "B"));
+        assertThrows(IllegalArgumentException.class, () -> templates.save("   ", new QuestTemplates.Entry(a)));
+        templates.rename("A", "C");
+        templates.delete("B");
+        assertEquals(Collections.singletonList("C"), new QuestTemplates(file).names());
+        assertEquals(
+            2,
+            first.getQuests()
+                .size());
+        QuestBookStorage.writeJson(file, new JsonObject());
+        assertThrows(IOException.class, () -> new QuestTemplates(file));
+        assertEquals(new JsonObject(), QuestBookStorage.readJson(file));
     }
 
     @Test

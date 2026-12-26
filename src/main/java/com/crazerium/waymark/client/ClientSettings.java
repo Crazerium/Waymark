@@ -15,11 +15,13 @@ public final class ClientSettings {
     private static final String PIN_CHAPTERS = "pinChapterList";
 
     private static Configuration config;
+    private static File templateFile;
     private static boolean pinChapters;
 
     private ClientSettings() {}
 
     public static void load(File configDir) {
+        templateFile = new File(configDir, "waymark-templates.json");
         config = new Configuration(new File(configDir, "waymark-client.cfg"));
         pinChapters = config.getBoolean(
             PIN_CHAPTERS,
@@ -31,6 +33,10 @@ public final class ClientSettings {
 
     public static boolean isChapterListPinned() {
         return pinChapters;
+    }
+
+    public static File templateFile() {
+        return templateFile;
     }
 
     public static void setChapterListPinned(boolean pinned) {
