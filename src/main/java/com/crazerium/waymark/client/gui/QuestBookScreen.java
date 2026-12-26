@@ -114,7 +114,7 @@ public class QuestBookScreen extends GuiScreen {
 
     private static boolean editMode;
     private Drag drag = Drag.NONE;
-    private boolean dragMoved;
+    private final DragPosition pointer = new DragPosition();
     private Node dragNode;
     private final DecorationEditor art = new DecorationEditor(this);
     private final DependencyPath linePath = new DependencyPath();
@@ -130,7 +130,6 @@ public class QuestBookScreen extends GuiScreen {
     private final Set<Quest> selected = new LinkedHashSet<>();
     /** The first entry is the anchor placed at the paste position. References stay local to this book screen. */
     private final List<Quest> clipboard = new ArrayList<>();
-    private int dragStartX, dragStartY, lastMouseX, lastMouseY;
     private ContextMenu menu;
     private QuestBook cachedBook;
     private TeamProgress cachedProgress;
@@ -427,9 +426,9 @@ public class QuestBookScreen extends GuiScreen {
             QuestLayout.Position pos = ((AlignmentMenu) menu).preview.get(node.quest);
             if (pos != null) node = new Node(node.quest, pos.x, pos.y, node.size, -1);
         }
-        if (drag == Drag.MOVE && dragMoved && (node.sameAs(dragNode) || isSelected(node))) {
-            double dx = dragOffset(dragNode.x, lastMouseX - dragStartX);
-            double dy = dragOffset(dragNode.y, lastMouseY - dragStartY);
+        if (drag == Drag.MOVE && pointer.moved && (node.sameAs(dragNode) || isSelected(node))) {
+            double dx = dragOffset(dragNode.x, pointer.x - pointer.startX);
+            double dy = dragOffset(dragNode.y, pointer.y - pointer.startY);
             node = new Node(node.quest, node.x + dx, node.y + dy, node.size, node.linkIndex);
         }
         if (drag == Drag.ART && !node.link && art.carries(node.quest))
@@ -445,16 +444,16 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     private boolean isSelected(Node node) {
-        if (drag == Drag.SELECT && dragMoved) return insideSelection(node, lastMouseX, lastMouseY);
+        if (drag == Drag.SELECT && pointer.moved) return insideSelection(node, pointer.x, pointer.y);
         return !node.link && selected.contains(node.quest);
     }
 
     private boolean insideSelection(Node node, int mx, int my) {
         if (node.link) return false;
         double x = screenX(node), y = screenY(node);
-        return x >= Math.min(dragStartX, mx) && x <= Math.max(dragStartX, mx)
-            && y >= Math.min(dragStartY, my)
-            && y <= Math.max(dragStartY, my);
+        return x >= Math.min(pointer.startX, mx) && x <= Math.max(pointer.startX, mx)
+            && y >= Math.min(pointer.startY, my)
+            && y <= Math.max(pointer.startY, my);
     }
 
     private double dragOffset(double origin, int pixels) {
@@ -469,7 +468,7 @@ public class QuestBookScreen extends GuiScreen {
         dragNode = null;
         draggedItem = null;
         pendingFrom = null;
-        dragMoved = false;
+        pointer.begin(0, 0);
     }
 
     /** Stale selections must never turn a drop into a partial move after another editor changed the book. */
@@ -623,6 +622,8 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
         refresh(book);
+        // GUI mouse events arrive on client ticks. The renderer already has this frame's cursor position.
+        updateDrag(mx, my);
         refreshSelection(book);
         refreshClaimCache(book);
         if (!ClientQuests.canEdit() && editMode) {
@@ -850,7 +851,7 @@ public class QuestBookScreen extends GuiScreen {
             listW = listWidth();
             return;
         }
-        boolean dragging = dragMoved && (drag == Drag.CHAPTER || drag == Drag.MOVE);
+        boolean dragging = pointer.moved && (drag == Drag.CHAPTER || drag == Drag.MOVE);
         boolean hovered = GuiUtil.inside(mx, my, listX, listY, listW, listH);
         boolean nearForDrag = dragging && mx < listX + listWidth();
         if (drag == Drag.SELECT) return;
@@ -933,7 +934,7 @@ public class QuestBookScreen extends GuiScreen {
     private void drawChapterList(QuestBook book, int mx, int my) {
         GuiUtil.frame(listX, listY, listW, listH, 0xC0101018, 0xFF404860);
         List<Chapter> chapters = book.getChapters();
-        boolean draggingToList = dragMoved && (drag == Drag.CHAPTER || drag == Drag.MOVE);
+        boolean draggingToList = pointer.moved && (drag == Drag.CHAPTER || drag == Drag.MOVE);
         // Holding a dragged chapter or quest near the list's top or bottom edge scrolls it.
         if (draggingToList && mx >= listX && mx < listX + listW) {
             if (my < listY + 16) listScroll -= 4;
@@ -944,7 +945,7 @@ public class QuestBookScreen extends GuiScreen {
 
         GuiUtil.scissor(listX + 1, listY + 1, listW - 2, listH - 2);
         boolean mouseInList = GuiUtil.inside(mx, my, listX, listY, listW, listH);
-        boolean draggingChapter = drag == Drag.CHAPTER && dragMoved && dragChapter < chapters.size();
+        boolean draggingChapter = drag == Drag.CHAPTER && pointer.moved && dragChapter < chapters.size();
         Chapter dragged = draggingChapter ? chapters.get(dragChapter) : null;
         ChapterList.Row drop = draggingChapter ? dropTarget(my) : null;
         if (drop != null && !drop.header() && drop.group.equals(dragged.getGroup())) {
@@ -989,7 +990,7 @@ public class QuestBookScreen extends GuiScreen {
                 selected ? 0xFFFFFF : c.lockedBy() != null ? 0x858E9D : 0xC0C0C0);
             if (claimableChapters.contains(c)) GuiUtil.rect(listX + listW - 8, y + 8, 4, 4, QuestState.CLAIMABLE.color);
             // A quest being dragged over a chapter shows where it will go.
-            if ((drag == Drag.MOVE && dragMoved && rowHovered && c != chapter)
+            if ((drag == Drag.MOVE && pointer.moved && rowHovered && c != chapter)
                 || (drop == row && !drop.group.equals(dragged.getGroup())))
                 GuiUtil.frame(listX + 1, y, listW - 2, ROW, 0x30FFCC00, 0xFFFFCC00);
             if (rowHovered && drag == Drag.NONE) hoveredChapter = c;
@@ -1223,9 +1224,9 @@ public class QuestBookScreen extends GuiScreen {
             }
         }
         MapArt.end();
-        if (drag == Drag.CONNECT && dragMoved && dragNode != null) {
+        if (drag == Drag.CONNECT && pointer.moved && dragNode != null) {
             float lineWidth = (float) Math.max(1, 2 * zoom * GuiUtil.guiScale());
-            GuiUtil.line(screenX(dragNode), screenY(dragNode), lastMouseX, lastMouseY, lineWidth, 0xFFFFCC00);
+            GuiUtil.line(screenX(dragNode), screenY(dragNode), pointer.x, pointer.y, lineWidth, 0xFFFFCC00);
         }
         if (pendingFrom != null || drag == Drag.ITEM && onCanvas(mx, my)) drawItemPlacement(nodes, mx, my);
         if (menu instanceof TemplateMenu) {
@@ -1249,9 +1250,9 @@ public class QuestBookScreen extends GuiScreen {
                 .node(mx - 10, my + 11, 6, brush.shape, brush.border, QuestState.AVAILABLE, false, false, false, false);
             MapArt.end();
         }
-        if (drag == Drag.SELECT && dragMoved) {
-            int x = Math.min(dragStartX, lastMouseX), y = Math.min(dragStartY, lastMouseY);
-            int w = Math.abs(lastMouseX - dragStartX) + 1, h = Math.abs(lastMouseY - dragStartY) + 1;
+        if (drag == Drag.SELECT && pointer.moved) {
+            int x = Math.min(pointer.startX, pointer.x), y = Math.min(pointer.startY, pointer.y);
+            int w = Math.abs(pointer.x - pointer.startX) + 1, h = Math.abs(pointer.y - pointer.startY) + 1;
             GuiUtil.rect(x, y, w, h, 0x3055DDFF);
             GuiUtil.rect(x, y, w, 1, 0xFF55DDFF);
             GuiUtil.rect(x, y + h - 1, w, 1, 0xFF55DDFF);
@@ -1425,9 +1426,7 @@ public class QuestBookScreen extends GuiScreen {
                 // Selecting happens on release, so the same press can also start dragging the chapter.
                 drag = Drag.CHAPTER;
                 dragChapter = row.index;
-                dragMoved = false;
-                dragStartX = lastMouseX = mx;
-                dragStartY = lastMouseY = my;
+                pointer.begin(mx, my);
                 return;
             }
             if (clicked != null && clicked != chapter) {
@@ -1452,8 +1451,7 @@ public class QuestBookScreen extends GuiScreen {
             if (!node.link && canEditMap()) {
                 drag = Drag.PAINT;
                 paintNodes = nodes;
-                lastMouseX = mx;
-                lastMouseY = my;
+                pointer.begin(mx, my);
                 brush.touch(node.quest, selected);
             }
             return;
@@ -1479,26 +1477,22 @@ public class QuestBookScreen extends GuiScreen {
             drag = Drag.MOVE;
         } else drag = Drag.PAN;
         dragNode = node;
-        dragMoved = false;
-        dragStartX = lastMouseX = mx;
-        dragStartY = lastMouseY = my;
+        pointer.begin(mx, my);
     }
 
     @Override
     protected void mouseClickMove(int mx, int my, int button, long timeSinceClick) {
-        if (drag == Drag.NONE || drag == Drag.ITEM) return;
-        if (drag == Drag.PAINT) {
-            paintAt(mx, my);
-            return;
-        }
-        if (drag == Drag.PAN) {
-            panX += mx - lastMouseX;
-            panY += my - lastMouseY;
-        }
-        lastMouseX = mx;
-        lastMouseY = my;
-        if (Math.abs(mx - dragStartX) + Math.abs(my - dragStartY) > 3) dragMoved = true;
-        if (drag == Drag.ART && dragMoved) art.drag(mx - dragStartX, my - dragStartY, isShiftKeyDown());
+        // Keep every brush sample, including intermediate nodes crossed between rendered frames.
+        if (drag == Drag.PAINT) paintAt(mx, my);
+        else updateDrag(mx, my);
+    }
+
+    /** A pointer position may arrive via input, rendering and release. Apply only the unconsumed distance. */
+    private void updateDrag(int mx, int my) {
+        if (drag == Drag.NONE || drag == Drag.ITEM || drag == Drag.PAINT) return;
+        if (!pointer.update(mx, my)) return;
+        if (drag == Drag.PAN) panBy(pointer.dx, pointer.dy);
+        if (drag == Drag.ART && pointer.moved) art.drag(mx - pointer.startX, my - pointer.startY, isShiftKeyDown());
     }
 
     @Override
@@ -1510,6 +1504,7 @@ public class QuestBookScreen extends GuiScreen {
             cancelDrag();
             return;
         }
+        updateDrag(mx, my);
         Drag finished = drag;
         Node from = dragNode;
         drag = Drag.NONE;
@@ -1536,19 +1531,19 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
         if (finished == Drag.ART) {
-            boolean commit = dragMoved && GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH);
-            if (commit) art.drag(mx - dragStartX, my - dragStartY, isShiftKeyDown());
+            boolean commit = pointer.moved && GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH);
+            if (commit) art.drag(mx - pointer.startX, my - pointer.startY, isShiftKeyDown());
             art.finish(chapter, commit);
             return;
         }
         if (finished == Drag.SELECT) {
             selected.clear();
-            if (dragMoved) for (Node node : nodes()) {
+            if (pointer.moved) for (Node node : nodes()) {
                 if (insideSelection(node, mx, my)) selected.add(node.quest);
             }
             return;
         }
-        if (finished == Drag.CONNECT && !dragMoved && !from.link) {
+        if (finished == Drag.CONNECT && !pointer.moved && !from.link) {
             if (!selected.add(from.quest)) selected.remove(from.quest);
             return;
         }
@@ -1556,7 +1551,7 @@ public class QuestBookScreen extends GuiScreen {
         if (finished == Drag.CHAPTER) {
             if (dragChapter >= chapters.size()) return;
             Chapter dragged = chapters.get(dragChapter);
-            if (!dragMoved) {
+            if (!pointer.moved) {
                 if (dragged != chapter) {
                     selectChapter(dragged);
                     playClick();
@@ -1571,7 +1566,7 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
 
-        if (finished == Drag.MOVE && dragMoved && GuiUtil.inside(mx, my, listX, listY, listW, listH)) {
+        if (finished == Drag.MOVE && pointer.moved && GuiUtil.inside(mx, my, listX, listY, listW, listH)) {
             // Dropped on a chapter: move the quest there, or with Alt leave it and add a link to it there.
             ChapterList.Row row = rowAt(my);
             Chapter target = row == null ? null : row.chapter;
@@ -1588,7 +1583,7 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
 
-        if (!dragMoved) {
+        if (!pointer.moved) {
             // A click without dragging opens the quest, in edit mode too.
             Quest quest = questAt(mx, my);
             if (quest != null) {
@@ -1599,7 +1594,7 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (!GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH)) return;
         if (finished == Drag.MOVE) {
-            double dx = dragOffset(from.x, mx - dragStartX), dy = dragOffset(from.y, my - dragStartY);
+            double dx = dragOffset(from.x, mx - pointer.startX), dy = dragOffset(from.y, my - pointer.startY);
             if (dx == 0 && dy == 0) return;
             if (isSelected(from)) {
                 ClientQuests.sendEdit(BookEdits.group(BookEdits.MOVE_QUESTS, selected, chapter, dx, dy));
@@ -1619,14 +1614,13 @@ public class QuestBookScreen extends GuiScreen {
 
     private void paintAt(int mx, int my) {
         if (onCanvas(mx, my)) {
-            boolean continuous = onCanvas(lastMouseX, lastMouseY);
-            QuestBrush.sweep(continuous ? lastMouseX : mx, continuous ? lastMouseY : my, mx, my, (x, y) -> {
+            boolean continuous = onCanvas(pointer.x, pointer.y);
+            QuestBrush.sweep(continuous ? pointer.x : mx, continuous ? pointer.y : my, mx, my, (x, y) -> {
                 Node target = nodeAt(paintNodes, x, y);
                 if (target != null && !target.link) brush.touch(target.quest, selected);
             });
         }
-        lastMouseX = mx;
-        lastMouseY = my;
+        pointer.update(mx, my);
     }
 
     private void sampleStyle(Quest source) {

@@ -30,7 +30,7 @@ final class BackgroundScreen extends GuiScreen {
     private final Chapter chapter;
     private final List<ChapterImage> original, layers;
     private int selected, viewW, viewH;
-    private int lastX, lastY;
+    private final DragPosition pointer = new DragPosition();
     private boolean pan, moving, resize;
     private String error;
 
@@ -211,6 +211,7 @@ final class BackgroundScreen extends GuiScreen {
             drawCenteredString(fontRendererObj, I18n.format("waymark.batch.stale"), width / 2, height / 2, 0xFF7777);
             return;
         }
+        updateDrag(mx, my);
         map.drawCanvas(-1, -1, layers);
         GuiUtil.frame(8, TOP, 110, viewH, 0xFF101A29, 0xFF426079);
         button(14, 34, 98, "§b+ " + I18n.format("waymark.background.add"), mx, my);
@@ -269,8 +270,7 @@ final class BackgroundScreen extends GuiScreen {
         if (stale() || moving || resize || pan) return;
         error = null;
         if (GuiUtil.inside(mx, my, LEFT, TOP, viewW, viewH)) {
-            lastX = mx;
-            lastY = my;
+            pointer.begin(mx, my);
             if (button == 0) {
                 if (selected >= 0 && new Box(map, active()).handle(mx, my)) {
                     resize = true;
@@ -312,23 +312,26 @@ final class BackgroundScreen extends GuiScreen {
 
     @Override
     protected void mouseClickMove(int mx, int my, int button, long elapsed) {
-        if (stale()) return;
-        if (pan) map.panBy(mx - lastX, my - lastY);
+        if (!stale()) updateDrag(mx, my);
+    }
+
+    private void updateDrag(int mx, int my) {
+        if ((!pan && !moving && !resize) || !pointer.update(mx, my)) return;
+        if (pan) map.panBy(pointer.dx, pointer.dy);
         else if (moving || resize) {
             ChapterImage layer = active();
-            if (moving) move(mx - lastX, my - lastY);
+            if (moving) move(pointer.dx, pointer.dy);
             else replace(
                 layer.x,
                 layer.y,
                 2 * Math.max(Math.abs(map.worldX(mx) - layer.x), Math.abs(map.worldY(my) - layer.y)),
                 layer.opacity);
         }
-        lastX = mx;
-        lastY = my;
     }
 
     @Override
     protected void mouseMovedOrUp(int mx, int my, int button) {
+        if (!stale()) updateDrag(mx, my);
         pan = moving = resize = false;
     }
 
