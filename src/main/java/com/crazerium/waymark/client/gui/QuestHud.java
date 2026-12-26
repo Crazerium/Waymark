@@ -13,7 +13,9 @@ import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import org.lwjgl.opengl.GL11;
 
 import com.crazerium.waymark.client.ClientQuests;
+import com.crazerium.waymark.client.ClientSettings;
 import com.crazerium.waymark.client.ClientSettings.HudOption;
+import com.crazerium.waymark.client.HudPlacement;
 import com.crazerium.waymark.client.QuestState;
 import com.crazerium.waymark.client.QuestTracker;
 import com.crazerium.waymark.client.gui.HudLayout.Row;
@@ -53,12 +55,20 @@ public final class QuestHud {
             clear();
             return;
         }
-        int width = event.resolution.getScaledWidth(), height = event.resolution.getScaledHeight();
-        int w = Math.min(196, width / 2 - 14);
-        boolean right = HudOption.RIGHT.enabled();
-        int x = right ? width - w - 6 : 6, y = right ? 38 : 6;
-        int h = Math.min(height * 7 / 10, height - y - 64);
-        if (w < 110 || h < HudLayout.HEADER + HudLayout.TASK + HudLayout.STOCK) return;
+        draw(
+            event.resolution.getScaledWidth(),
+            event.resolution.getScaledHeight(),
+            ClientSettings.hudPlacement(),
+            quests,
+            team);
+    }
+
+    /** Preview and gameplay share the same layout, page rotation and rendering transform. */
+    static HudPlacement.Bounds draw(int width, int height, HudPlacement placement, List<Quest> quests,
+        TeamProgress team) {
+        Minecraft mc = Minecraft.getMinecraft();
+        int w = HudLayout.width(width), h = HudLayout.pageHeight(height, placement.scale);
+        if (w < 110 || height < 1) return null;
         View current = view;
         if (current == null || current.quests != quests
             || current.width != w
@@ -68,6 +78,7 @@ public final class QuestHud {
             current = new View(quests, team, w, h, mc.gameSettings.language, start);
             view = current;
         }
+        HudPlacement.Bounds bounds = placement.bounds(width, height, w, current.contentHeight);
         GL11.glPushAttrib(
             GL11.GL_ENABLE_BIT | GL11.GL_CURRENT_BIT
                 | GL11.GL_COLOR_BUFFER_BIT
@@ -77,18 +88,21 @@ public final class QuestHud {
         try {
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDisable(GL11.GL_LIGHTING);
-            current.draw(mc.fontRenderer, x, y, team);
+            GL11.glTranslated(bounds.left, bounds.top, 0);
+            GL11.glScaled(placement.scale / 100.0, placement.scale / 100.0, 1);
+            current.draw(mc.fontRenderer, team);
         } finally {
             GL11.glPopMatrix();
             GL11.glPopAttrib();
         }
+        return bounds;
     }
 
     /** Keep item lookups, translations and text measurements off the per-frame path. */
     private static final class View {
 
         final List<Quest> quests;
-        final int width, height;
+        final int width, height, contentHeight;
         final String language;
         final long start;
         final List<List<Row>> pages;
@@ -103,9 +117,10 @@ public final class QuestHud {
             this.language = language;
             this.start = start;
             pages = HudLayout.pages(quests, team, height, HudOption.COMPACT.enabled());
+            contentHeight = HudLayout.contentHeight(pages);
         }
 
-        void draw(FontRenderer font, int x, int y, TeamProgress team) {
+        void draw(FontRenderer font, TeamProgress team) {
             int next = (int) ((Minecraft.getSystemTime() - start) / PAGE_MS % pages.size());
             Map<Long, Long> amounts = QuestTracker.stock();
             if (page != next || stock != amounts) {
@@ -114,13 +129,14 @@ public final class QuestHud {
                 lines.clear();
                 for (Row row : pages.get(page)) lines.add(new Line(font, row, team, stock, width));
             }
+            int y = 0;
             for (Line line : lines) {
-                line.draw(font, x, y, width);
+                line.draw(font, 0, y, width);
                 y += line.row.height;
             }
             if (pages.size() > 1) {
                 String index = (page + 1) + " / " + pages.size();
-                font.drawStringWithShadow(index, x + width - font.getStringWidth(index), y + 2, 0xC5DBED);
+                font.drawStringWithShadow(index, width - font.getStringWidth(index), y + 2, 0xC5DBED);
             }
         }
     }
@@ -137,8 +153,8 @@ public final class QuestHud {
             Task task = row.task;
             String title;
             if (task == null) {
-                QuestState state = QuestState.of(row.quest);
-                double fraction = QuestState.fraction(row.quest);
+                QuestState state = QuestState.of(row.quest, team);
+                double fraction = QuestState.fraction(row.quest, team);
                 color = state == QuestState.LOCKED ? 0xFFA8B9CC : state.color;
                 value = state == QuestState.LOCKED ? I18n.format("waymark.gui.locked")
                     : state == QuestState.CLAIMABLE ? I18n.format("waymark.gui.claim") : (int) (100 * fraction) + "%";

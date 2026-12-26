@@ -377,3 +377,7 @@ waymark.hud.confirm=Click again to unpin all
 waymark.hud.submit=In ME %s §7· Submit
 waymark.hud.detect=In ME %s §7· Auto
 waymark.hud.remaining=%s left
+waymark.hud.adjust=HUD position and size…
+waymark.hud.move_hint=Drag to move · Scroll to resize · Esc to cancel
+waymark.hud.reset=Reset
+waymark.hud.example=Sample quest

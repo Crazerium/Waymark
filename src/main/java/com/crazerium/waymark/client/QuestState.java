@@ -41,7 +41,10 @@ public enum QuestState {
     }
 
     public static QuestState of(Quest quest) {
-        TeamProgress progress = ClientQuests.getProgress();
+        return of(quest, ClientQuests.getProgress());
+    }
+
+    public static QuestState of(Quest quest, TeamProgress progress) {
         if (progress == null) return LOCKED;
         if (!isVisible(quest, progress)) return HIDDEN;
         if (progress.isCompleted(quest)) {
@@ -74,7 +77,10 @@ public enum QuestState {
 
     /** Overall progress of a quest from 0 to 1, weighting every non-optional task equally. */
     public static double fraction(Quest quest) {
-        TeamProgress progress = ClientQuests.getProgress();
+        return fraction(quest, ClientQuests.getProgress());
+    }
+
+    public static double fraction(Quest quest, TeamProgress progress) {
         if (progress == null) return 0;
         if (progress.isCompleted(quest)) return 1;
         double sum = 0;

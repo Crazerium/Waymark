@@ -17,11 +17,11 @@ public final class ClientSettings {
     private static Configuration config;
     private static File templateFile;
     private static boolean pinChapters;
+    private static HudPlacement hud = HudPlacement.DEFAULT;
 
     public enum HudOption {
 
         VISIBLE("visible", true),
-        RIGHT("right", false),
         COMPACT("compact", false),
         TRANSLUCENT("translucent", false);
 
@@ -53,12 +53,24 @@ public final class ClientSettings {
         config = new Configuration(new File(configDir, "waymark-client.cfg"));
         for (HudOption option : HudOption.values()) option.enabled = config.get("hud", option.key, option.enabled)
             .getBoolean();
+        hud = HudPlacement.read(config);
         pinChapters = config.getBoolean(
             PIN_CHAPTERS,
             BOOK,
             false,
             "Keep the chapter list open next to the quest map. When false it folds into a strip of icons and opens on hover.");
         if (config.hasChanged()) config.save();
+    }
+
+    public static HudPlacement hudPlacement() {
+        return hud;
+    }
+
+    public static void saveHudPlacement(HudPlacement placement) {
+        hud = placement;
+        if (config == null) return;
+        hud.write(config);
+        config.save();
     }
 
     public static boolean isChapterListPinned() {

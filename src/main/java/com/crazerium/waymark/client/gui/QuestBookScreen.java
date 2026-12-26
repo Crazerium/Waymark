@@ -24,6 +24,7 @@ import com.crazerium.waymark.client.ClientEvents;
 import com.crazerium.waymark.client.ClientQuests;
 import com.crazerium.waymark.client.ClientSettings;
 import com.crazerium.waymark.client.ClientSettings.HudOption;
+import com.crazerium.waymark.client.HudPlacement;
 import com.crazerium.waymark.client.QuestState;
 import com.crazerium.waymark.client.QuestTemplates;
 import com.crazerium.waymark.client.QuestTracker;
@@ -247,9 +248,13 @@ public class QuestBookScreen extends GuiScreen {
                 if (QuestTracker.eligible(current)) locateQuest(current, true);
             });
         }
+        menu.add("§6" + I18n.format("waymark.hud.adjust"), () -> mc.displayGuiScreen(new HudEditorScreen(this)));
         hudOption(HudOption.VISIBLE, "waymark.hud.hide", "waymark.hud.show");
         hudOption(HudOption.COMPACT, "waymark.hud.expand", "waymark.hud.compact");
-        hudOption(HudOption.RIGHT, "waymark.hud.left", "waymark.hud.right");
+        HudPlacement placement = ClientSettings.hudPlacement();
+        menu.add(
+            "§b" + I18n.format(placement.right() ? "waymark.hud.left" : "waymark.hud.right"),
+            () -> ClientSettings.saveHudPlacement(HudPlacement.corner(!placement.right(), placement.scale)));
         hudOption(HudOption.TRANSLUCENT, "waymark.hud.dark", "waymark.hud.light");
         if (!QuestTracker.quests()
             .isEmpty())

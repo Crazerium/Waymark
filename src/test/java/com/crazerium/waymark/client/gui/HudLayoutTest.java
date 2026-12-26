@@ -14,6 +14,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.crazerium.waymark.client.HudPlacement;
+import com.crazerium.waymark.client.QuestState;
 import com.crazerium.waymark.client.gui.HudLayout.Row;
 import com.crazerium.waymark.progress.TeamProgress;
 import com.crazerium.waymark.quest.BuiltinTypes;
@@ -21,6 +23,7 @@ import com.crazerium.waymark.quest.Chapter;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.Task;
+import com.crazerium.waymark.quest.task.ItemTask;
 
 class HudLayoutTest {
 
@@ -111,6 +114,44 @@ class HudLayoutTest {
             HudLayout.pages(pins, team, 200, false)
                 .get(0)
                 .size());
+    }
+
+    @Test
+    void scaledContentIncludesPageNumberAndLeavesRoomForControls() {
+        team.setMeLink(new int[4]);
+        for (int i = 0; i < 50; i++) quest.addTask(BuiltinTypes.ITEM_TASK);
+        for (int height : new int[] { 240, 325, 480, 720, 1080 }) {
+            int width = height * 4 / 3;
+            for (int scale = 50; scale <= 200; scale += 5) {
+                int budget = HudLayout.pageHeight(height, scale);
+                List<List<Row>> pages = HudLayout.pages(Collections.singletonList(quest), team, budget, false);
+                int content = HudLayout.contentHeight(pages);
+                int tallest = 0;
+                for (List<Row> page : pages) {
+                    int used = 0;
+                    for (Row row : page) used += row.height;
+                    tallest = Math.max(tallest, used);
+                }
+                assertEquals(tallest + (pages.size() > 1 ? 12 : 0), content);
+                HudPlacement.Bounds box = new HudPlacement(5000, 5000, scale)
+                    .bounds(width, height, HudLayout.width(width), content);
+                assertTrue(box.width <= width);
+                assertTrue(box.top >= HudLayout.TOOLBAR);
+                assertTrue(box.top + box.height <= height - HudLayout.TOOLBAR);
+            }
+        }
+    }
+
+    @Test
+    void exampleProgressIsIndependentFromThePlayersBook() {
+        ItemTask item = quest.addTask(BuiltinTypes.ITEM_TASK);
+        item.setCount(64);
+        TeamProgress example = new TeamProgress(new UUID(0, 0));
+        example.setProgress(item.getId(), 32);
+        assertEquals(QuestState.IN_PROGRESS, QuestState.of(quest, example));
+        assertEquals(0.5, QuestState.fraction(quest, example));
+        assertEquals(QuestState.AVAILABLE, QuestState.of(quest, team));
+        assertEquals(0, QuestState.fraction(quest, team));
     }
 
     @Test

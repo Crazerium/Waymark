@@ -15,6 +15,8 @@ final class HudLayout {
     static final int HEADER = 23;
     static final int TASK = 16;
     static final int STOCK = 10;
+    static final int FOOTER = 12;
+    static final int TOOLBAR = 40;
 
     static final class Row {
 
@@ -32,6 +34,27 @@ final class HudLayout {
     }
 
     private HudLayout() {}
+
+    static int width(int screenWidth) {
+        return Math.min(196, screenWidth / 2 - 14);
+    }
+
+    /** Reserve space for the page indicator and for controls on either side of a centered preview. */
+    static int pageHeight(int screenHeight, int scale) {
+        int available = Math.min(screenHeight * 70 / scale, (screenHeight - 2 * TOOLBAR) * 100 / scale - FOOTER);
+        return Math.max(HEADER + TASK + STOCK, available);
+    }
+
+    /** A single footprint prevents the HUD from jumping when a shorter page comes into view. */
+    static int contentHeight(List<List<Row>> pages) {
+        int height = 0;
+        for (List<Row> page : pages) {
+            int used = 0;
+            for (Row row : page) used += row.height;
+            height = Math.max(height, used);
+        }
+        return pages.size() > 1 ? height + FOOTER : height;
+    }
 
     static List<List<Row>> pages(List<Quest> quests, TeamProgress team, int height, boolean compact) {
         List<List<Row>> pages = new ArrayList<>();
