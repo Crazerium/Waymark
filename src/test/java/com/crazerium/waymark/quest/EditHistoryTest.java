@@ -1,0 +1,263 @@
+package com.crazerium.waymark.quest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.crazerium.waymark.client.ClientQuests;
+import com.crazerium.waymark.io.QuestBookStorage;
+import com.crazerium.waymark.network.BookSync;
+import com.crazerium.waymark.network.MessageBlob;
+import com.crazerium.waymark.progress.TeamProgress;
+import com.crazerium.waymark.util.Ids;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+class EditHistoryTest {
+
+    private final UUID author = UUID.randomUUID();
+    private final QuestBook book = new QuestBook();
+    private final EditHistory history = new EditHistory(book);
+    private final Chapter first = book.createChapter("First");
+    private final Chapter second = book.createChapter("Second");
+    private final Quest a = first.createQuest(0.1, 0.2);
+    private final Quest b = first.createQuest(2, 1);
+    private final Quest c = second.createQuest(0, 0);
+
+    private EditHistory.Result edit(JsonObject op) {
+        EditHistory.Result result = history.apply(author, op);
+        assertNotNull(result.edit, result.feedback);
+        return result;
+    }
+
+    private void roundTrip(JsonObject op) {
+        JsonObject before = BookSync.write(book);
+        QuestBook client = BookSync.read(before);
+        replay(client, edit(op));
+        JsonObject after = BookSync.write(book);
+        replay(client, edit(BookEdits.history(false)));
+        assertEquals(before, BookSync.write(book));
+        replay(client, edit(BookEdits.history(true)));
+        assertEquals(after, BookSync.write(book));
+    }
+
+    private void replay(QuestBook client, EditHistory.Result result) {
+        EditHistory.replay(
+            client,
+            new JsonParser().parse(result.edit.toString())
+                .getAsJsonObject());
+        assertEquals(BookSync.write(book), BookSync.write(client));
+    }
+
+    @Test
+    void movesAndBranchingHistory() {
+        edit(BookEdits.moveQuest(a, 2, 3));
+        edit(BookEdits.moveQuest(a, 4, 5));
+        edit(BookEdits.history(false));
+        assertEquals(2, a.getX());
+        edit(BookEdits.history(false));
+        assertEquals(0.1, a.getX());
+        assertEquals("nothing_to_undo", history.apply(author, BookEdits.history(false)).feedback);
+        edit(BookEdits.history(true));
+        assertEquals(2, a.getX());
+        assertThrows(IllegalArgumentException.class, () -> history.apply(author, BookEdits.moveQuest(a, 200000, 0)));
+        edit(BookEdits.history(true));
+        assertEquals(4, a.getX());
+        edit(BookEdits.history(false));
+        edit(BookEdits.moveQuest(b, 5, 6));
+        assertEquals("nothing_to_redo", history.apply(author, BookEdits.history(true)).feedback);
+        assertEquals(2, a.getX());
+    }
+
+    @Test
+    void deletedChapterRestoresFilesReferencesAndIds(@TempDir File directory) throws IOException {
+        Chapter third = book.createChapter("Third");
+        Chapter unrelated = book.createChapter("Unrelated");
+        b.addDependency(c);
+        b.setLineHidden(c, true);
+        third.addLink(c, 2, 3);
+        Task task = c.addTask(BuiltinTypes.CHECKMARK_TASK);
+        Reward reward = c.addReward(BuiltinTypes.XP_REWARD);
+        TeamProgress team = new TeamProgress(author);
+        team.setProgress(task.getId(), 1);
+        team.setClaimed(author, reward);
+        QuestBookStorage storage = new QuestBookStorage(directory);
+        storage.save(book);
+        JsonObject before = BookSync.write(book);
+        QuestBook client = BookSync.read(before);
+        EditHistory.Result deletion = edit(BookEdits.deleteChapter(second));
+        storage.saveChapters(book, deletion.changed);
+        replay(client, deletion);
+        assertNull(
+            storage.load()
+                .get(c.getId()));
+        EditHistory.Result undo = edit(BookEdits.history(false));
+        assertEquals(3, undo.changed.size());
+        assertEquals(unrelated, book.get(unrelated.getId()));
+        storage.saveChapters(book, undo.changed);
+        replay(client, undo);
+        assertEquals(before, BookSync.write(storage.load()));
+        assertTrue(team.isComplete((Task) book.get(task.getId())));
+        assertTrue(team.isClaimed(author, (Reward) book.get(reward.getId())));
+        EditHistory.Result redo = edit(BookEdits.history(true));
+        storage.saveChapters(book, redo.changed);
+        replay(client, redo);
+        assertNull(
+            storage.load()
+                .get(c.getId()));
+    }
+
+    @Test
+    void movingBetweenChaptersRestoresRemovedLinksAndOrder() {
+        second.addLink(b, 1, 3);
+        second.addLink(a, 2, 4);
+        b.addDependency(a);
+        roundTrip(BookEdits.group(BookEdits.MOVE_QUESTS, Arrays.asList(b, a), second, 0, 0));
+    }
+
+    @Test
+    void copyingAndMovingAGroupAreSingleSteps() {
+        a.addTask(BuiltinTypes.CHECKMARK_TASK);
+        b.addDependency(a);
+        JsonObject copy = BookEdits.group(BookEdits.COPY_QUESTS, Arrays.asList(a, b), second, 1, 4);
+        QuestCopies.assignIds(book, copy);
+        roundTrip(copy);
+        roundTrip(BookEdits.group(BookEdits.MOVE_QUESTS, Arrays.asList(a, b), first, 3.75, -9));
+        edit(BookEdits.history(false));
+        edit(BookEdits.history(false));
+        assertEquals(
+            3,
+            book.getAllQuests()
+                .size());
+        edit(BookEdits.history(true));
+        assertEquals(
+            5,
+            book.getAllQuests()
+                .size());
+    }
+
+    @Test
+    void creationAndChangesPreserveServerAssignedIds() {
+        JsonObject create = BookEdits.createChapter("Third");
+        create.addProperty("id", Ids.format(book.newId()));
+        create.addProperty("filename", "third");
+        roundTrip(create);
+        roundTrip(BookEdits.moveChapter(second, 0));
+        JsonObject properties = new JsonObject();
+        properties.addProperty("title", "Renamed");
+        roundTrip(BookEdits.updateChapter(second, properties));
+        JsonObject quest = BookEdits.createQuest(first, 4, 2);
+        quest.addProperty("id", Ids.format(book.newId()));
+        roundTrip(quest);
+        a.addTask(BuiltinTypes.CHECKMARK_TASK);
+        a.addReward(BuiltinTypes.XP_REWARD);
+        a.addDependency(c);
+        a.setLineHidden(c, true);
+        JsonObject data = a.toJson();
+        data.remove("tasks");
+        data.remove("rewards");
+        data.addProperty("title", "Changed");
+        roundTrip(BookEdits.updateQuest(a, data));
+    }
+
+    @Test
+    void linkAndDependencyEditsAndDeletion() {
+        b.addDependency(a);
+        b.setLineHidden(a, true);
+        c.addDependency(a);
+        roundTrip(BookEdits.addLink(second, a, 3, 5));
+        roundTrip(BookEdits.moveLink(second, 0, 8, 9));
+        roundTrip(BookEdits.deleteLink(second, 0));
+        roundTrip(
+            BookEdits.group(BookEdits.LINK_QUESTS, Arrays.asList(a, b), (Chapter) book.get(second.getId()), 0, 0));
+        roundTrip(BookEdits.toggleDependency(b, a));
+        roundTrip(BookEdits.deleteQuest(book.getQuest(a.getId())));
+    }
+
+    @Test
+    void cannotUndoAnotherAuthorOrSubmitRestorationData() {
+        UUID other = UUID.randomUUID();
+        edit(BookEdits.moveQuest(a, 1, 2));
+        history.apply(other, BookEdits.moveQuest(b, 4, 5));
+        assertEquals("other_editor", history.apply(author, BookEdits.history(false)).feedback);
+        assertEquals(4, b.getX());
+        history.apply(other, BookEdits.history(false));
+        assertEquals(2, b.getX());
+        assertEquals("other_editor", history.apply(author, BookEdits.history(true)).feedback);
+        edit(BookEdits.history(false));
+        assertEquals(0.1, a.getX());
+        assertThrows(IllegalArgumentException.class, () -> history.apply(author, BookEdits.op("restore_chapters")));
+        assertNull(new EditHistory(book).apply(author, BookEdits.history(true)).edit);
+    }
+
+    @Test
+    void deletingTheLastChapterCanBeUndoneAndRedone() {
+        JsonObject before = BookSync.write(book);
+        edit(BookEdits.deleteChapter(first));
+        edit(BookEdits.deleteChapter(second));
+        assertTrue(
+            book.getChapters()
+                .isEmpty());
+        edit(BookEdits.history(false));
+        edit(BookEdits.history(false));
+        assertEquals(before, BookSync.write(book));
+        edit(BookEdits.history(true));
+        edit(BookEdits.history(true));
+        assertEquals(0, book.getObjectCount());
+    }
+
+    @Test
+    void largeUndoIsAppliedOnlyAfterTheLastPart() {
+        for (int i = 0; i < 1000; i++) {
+            Quest q = first.createQuest(i, 0);
+            q.addTask(BuiltinTypes.CHECKMARK_TASK);
+            q.addReward(BuiltinTypes.XP_REWARD);
+        }
+        JsonObject before = BookSync.write(book);
+        edit(BookEdits.deleteChapter(first));
+        ClientQuests.setBook(BookSync.read(BookSync.write(book)));
+        try {
+            List<MessageBlob> parts = MessageBlob.split(MessageBlob.EDIT, edit(BookEdits.history(false)).edit);
+            assertTrue(parts.size() > 1);
+            MessageBlob.Handler handler = new MessageBlob.Handler();
+            for (MessageBlob part : parts) {
+                assertNull(
+                    ClientQuests.getBook()
+                        .get(first.getId()));
+                handler.onMessage(part, null);
+            }
+            assertEquals(before, BookSync.write(ClientQuests.getBook()));
+            ClientQuests.applyEdit(edit(BookEdits.history(true)).edit);
+            assertEquals(BookSync.write(book), BookSync.write(ClientQuests.getBook()));
+        } finally {
+            ClientQuests.clear();
+        }
+    }
+
+    @Test
+    void singleQuestTransferRestoresLinkAndHiddenDependency() {
+        second.addLink(a, 7, 8);
+        b.addDependency(a);
+        b.setLineHidden(a, true);
+        roundTrip(BookEdits.moveQuestToChapter(a, second));
+    }
+
+    @Test
+    void historyIsBounded() {
+        for (int i = 1; i <= 70; i++) edit(BookEdits.moveQuest(a, i, 0));
+        for (int i = 0; i < 64; i++) edit(BookEdits.history(false));
+        assertNull(history.apply(author, BookEdits.history(false)).edit);
+        assertEquals(6, a.getX());
+    }
+}

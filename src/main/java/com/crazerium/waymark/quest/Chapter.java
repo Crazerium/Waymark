@@ -121,12 +121,17 @@ public class Chapter extends QuestObject {
         removeLinksTo(quest.getId());
     }
 
-    public JsonObject toJson() {
+    JsonObject properties() {
         JsonObject json = new JsonObject();
         json.addProperty("id", Ids.format(getId()));
         json.addProperty("title", title);
         if (!description.isEmpty()) json.add("description", JsonUtil.toArray(description));
         if (icon != null) json.add("icon", JsonUtil.writeStack(icon));
+        return json;
+    }
+
+    public JsonObject toJson() {
+        JsonObject json = properties();
         JsonArray array = new JsonArray();
         for (Quest quest : quests) array.add(quest.toJson());
         json.add("quests", array);

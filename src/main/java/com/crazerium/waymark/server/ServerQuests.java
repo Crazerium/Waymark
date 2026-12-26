@@ -8,6 +8,7 @@ import com.crazerium.waymark.Waymark;
 import com.crazerium.waymark.io.QuestBookStorage;
 import com.crazerium.waymark.network.BookSync;
 import com.crazerium.waymark.quest.Chapter;
+import com.crazerium.waymark.quest.EditHistory;
 import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.util.Compression;
 
@@ -16,6 +17,7 @@ public final class ServerQuests {
 
     private static QuestBookStorage storage;
     private static QuestBook book;
+    private static EditHistory history;
     /** The book as gzipped JSON for clients, built on first use after each load. */
     private static byte[] syncData;
 
@@ -29,8 +31,13 @@ public final class ServerQuests {
         return book;
     }
 
+    static EditHistory history() {
+        return history;
+    }
+
     public static void load() {
         book = storage.load();
+        history = new EditHistory(book);
         syncData = null;
         ServerProgress.onBookLoaded(book);
     }
@@ -67,6 +74,7 @@ public final class ServerQuests {
 
     public static void unload() {
         book = null;
+        history = null;
         syncData = null;
     }
 }

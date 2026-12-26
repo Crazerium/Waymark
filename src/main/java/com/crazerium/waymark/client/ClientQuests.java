@@ -11,12 +11,13 @@ import com.crazerium.waymark.network.MessageEditRequest;
 import com.crazerium.waymark.network.MessageSubmitTask;
 import com.crazerium.waymark.network.WaymarkNetwork;
 import com.crazerium.waymark.progress.TeamProgress;
-import com.crazerium.waymark.quest.BookEdits;
+import com.crazerium.waymark.quest.EditHistory;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.QuestObject;
 import com.crazerium.waymark.quest.Reward;
 import com.crazerium.waymark.quest.Task;
+import com.crazerium.waymark.util.JsonUtil;
 import com.google.gson.JsonObject;
 
 import cpw.mods.fml.relauncher.Side;
@@ -29,6 +30,8 @@ public final class ClientQuests {
     private static QuestBook book;
     private static TeamProgress progress;
     private static boolean canEdit;
+    private static String historyMessage;
+    private static long historyMessageUntil;
 
     private ClientQuests() {}
 
@@ -52,11 +55,20 @@ public final class ClientQuests {
 
     public static void applyEdit(JsonObject op) {
         if (book == null) return;
+        if ("history_status".equals(JsonUtil.getString(op, "op", ""))) {
+            historyMessage = "waymark.edit.history." + JsonUtil.getString(op, "message", "");
+            historyMessageUntil = System.currentTimeMillis() + 2000;
+            return;
+        }
         try {
-            BookEdits.apply(book, op);
+            EditHistory.replay(book, op);
         } catch (IllegalArgumentException e) {
             Waymark.LOG.warn("Could not apply quest edit {}: {}", op, e.getMessage());
         }
+    }
+
+    public static String historyMessage() {
+        return System.currentTimeMillis() < historyMessageUntil ? historyMessage : null;
     }
 
     /** Null until the server has sent the book. */
@@ -75,6 +87,7 @@ public final class ClientQuests {
 
     public static void setBook(QuestBook newBook) {
         book = newBook;
+        historyMessage = null;
     }
 
     public static void setProgress(JsonObject json) {
@@ -115,6 +128,7 @@ public final class ClientQuests {
 
     public static void clear() {
         book = null;
+        historyMessage = null;
         progress = null;
         canEdit = false;
     }

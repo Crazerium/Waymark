@@ -195,21 +195,23 @@ public class QuestBookScreen extends GuiScreen {
             .playSound(PositionedSoundRecord.func_147674_a(new ResourceLocation("gui.button.press"), 1.0F));
     }
 
-    /** Re-resolves the open chapter and quest after the server sent a new book (e.g. after /waymark reload). */
+    /** A restored chapter has new objects with the same ids. Keep the current view instead of centering it again. */
     private void refresh(QuestBook book) {
-        // The chapter may also have been deleted from this same book by an edit.
-        if (chapter != null && chapter.getBook() == book && book.get(chapter.getId()) == chapter) return;
-        QuestObject found = book.get(chapter != null ? chapter.getId() : lastChapterId);
-        chapter = null;
-        selectChapter(
-            found instanceof Chapter ? (Chapter) found
-                : book.getChapters()
-                    .isEmpty() ? null
-                        : book.getChapters()
-                            .get(0));
+        if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
+        QuestObject found = book.get(chapter == null ? lastChapterId : chapter.getId());
+        if (chapter != null && found instanceof Chapter) {
+            chapter = (Chapter) found;
+        } else {
+            selectChapter(
+                found instanceof Chapter ? (Chapter) found
+                    : book.getChapters()
+                        .isEmpty() ? null
+                            : book.getChapters()
+                                .get(0));
+        }
         if (questView != null) {
             Quest quest = book.getQuest(questView.quest.getId());
-            questView = quest != null ? new QuestView(this, quest) : null;
+            if (quest != questView.quest) questView = quest != null ? new QuestView(this, quest) : null;
         }
     }
 
@@ -313,13 +315,33 @@ public class QuestBookScreen extends GuiScreen {
     private void refreshSelection(QuestBook book) {
         if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
         cancelDrag();
-        if (selected.stream()
-            .anyMatch(q -> book.get(q.getId()) != q || q.getChapter() != chapter)) selected.clear();
+        if (book != cachedBook) {
+            selected.clear();
+            clipboard.clear();
+            return;
+        }
+        if (!selected.isEmpty()) {
+            List<Quest> previous = new ArrayList<>(selected);
+            selected.clear();
+            for (Quest q : previous) {
+                Quest current = book.getQuest(q.getId());
+                if (current == null || current.getChapter() != chapter) {
+                    selected.clear();
+                    break;
+                }
+                selected.add(current);
+            }
+        }
         if (!clipboard.isEmpty()) {
+            clipboard.replaceAll(q -> book.getQuest(q.getId()));
+            if (clipboard.contains(null)) {
+                clipboard.clear();
+                return;
+            }
             Chapter source = clipboard.get(0)
                 .getChapter();
             if (clipboard.stream()
-                .anyMatch(q -> book.get(q.getId()) != q || q.getChapter() != source)) clipboard.clear();
+                .anyMatch(q -> q.getChapter() != source)) clipboard.clear();
         }
     }
 
@@ -398,8 +420,6 @@ public class QuestBookScreen extends GuiScreen {
         refresh(book);
         refreshSelection(book);
         refreshClaimCache(book);
-        // An edit from the server (maybe another operator's) may have deleted the open quest.
-        if (questView != null && book.getQuest(questView.quest.getId()) != questView.quest) questView = null;
         if (!ClientQuests.canEdit() && editMode) {
             editMode = false;
             cancelDrag();
@@ -430,6 +450,13 @@ public class QuestBookScreen extends GuiScreen {
         if (questView != null) {
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
             questView.draw(mx, my);
+        }
+        String historyMessage = ClientQuests.historyMessage();
+        if (editMode && historyMessage != null && menu == null && prompt == null) {
+            String text = GuiUtil.trim(fontRendererObj, I18n.format(historyMessage), width - 32);
+            int w = fontRendererObj.getStringWidth(text) + 12;
+            GuiUtil.frame((width - w) / 2, height - 23, w, 15, 0xF0101018, 0xFF8090B0);
+            drawCenteredString(fontRendererObj, text, width / 2, height - 20, 0xFFFFFF);
         }
         if (menu != null) {
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
@@ -521,7 +548,7 @@ public class QuestBookScreen extends GuiScreen {
             if (drag == Drag.NONE && GuiUtil.inside(mx, my, textX, MARGIN, width - MARGIN - textX, 14)) {
                 List<String> lines = new ArrayList<>();
                 int wrap = Math.min(290, width - 32);
-                for (String key : new String[] { "select", "move", "connect", "copy" }) {
+                for (String key : new String[] { "select", "move", "connect", "copy", "history" }) {
                     for (Object line : fontRendererObj
                         .listFormattedStringToWidth(I18n.format("waymark.edit.help." + key), wrap))
                         lines.add((String) line);
@@ -1180,6 +1207,14 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (key == Keyboard.KEY_ESCAPE && questView != null) {
             closeQuest();
+            return;
+        }
+        // History also works in a quest's detail view and after deleting the last chapter.
+        if (isEditing() && menu == null
+            && drag == Drag.NONE
+            && isCtrlKeyDown()
+            && (key == Keyboard.KEY_Z || key == Keyboard.KEY_Y)) {
+            if (!Keyboard.isRepeatEvent()) ClientQuests.sendEdit(BookEdits.history(key == Keyboard.KEY_Y));
             return;
         }
         if (isEditing() && menu == null && questView == null && mapShortcut(key)) return;

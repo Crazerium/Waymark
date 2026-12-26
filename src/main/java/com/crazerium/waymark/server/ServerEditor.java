@@ -14,7 +14,7 @@ import com.crazerium.waymark.network.MessageEditApply;
 import com.crazerium.waymark.network.MessageEditRequest;
 import com.crazerium.waymark.network.WaymarkNetwork;
 import com.crazerium.waymark.quest.BookEdits;
-import com.crazerium.waymark.quest.Chapter;
+import com.crazerium.waymark.quest.EditHistory;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.QuestCopies;
@@ -83,16 +83,24 @@ public final class ServerEditor {
             op.addProperty("filename", ServerQuests.freeFilename(JsonUtil.getString(op, "title", "")));
         }
 
-        Set<Chapter> changed;
+        EditHistory.Result result;
         try {
             if (BookEdits.COPY_QUESTS.equals(name)) QuestCopies.assignIds(book, op);
-            changed = BookEdits.apply(book, op);
+            result = ServerQuests.history()
+                .apply(player.getUniqueID(), op);
         } catch (IllegalArgumentException e) {
             ChatComponentText message = new ChatComponentText(e.getMessage());
             message.setChatStyle(new ChatStyle().setColor(EnumChatFormatting.RED));
             player.addChatMessage(message);
             return;
         }
+        if (result.feedback != null) {
+            JsonObject status = new JsonObject();
+            status.addProperty("op", "history_status");
+            status.addProperty("message", result.feedback);
+            WaymarkNetwork.CHANNEL.sendTo(new MessageEditApply(status), player);
+        }
+        if (result.edit == null) return;
         Waymark.LOG.info(
             "{} edited quests: {}",
             player.getCommandSenderName(),
@@ -100,9 +108,11 @@ public final class ServerEditor {
                 + JsonUtil.getArray(op, "quests")
                     .size()
                 + ")" : op);
-        ServerQuests.onEdited(changed);
+        ServerQuests.onEdited(result.changed);
+        JsonObject applied = result.edit;
         // The extra ids assigned by the server can push a valid request over Forge's string limit.
-        if (MessageEditRequest.fits(op)) WaymarkNetwork.CHANNEL.sendToAll(new MessageEditApply(op));
-        else for (MessageBlob part : MessageBlob.split(MessageBlob.EDIT, op)) WaymarkNetwork.CHANNEL.sendToAll(part);
+        if (MessageEditRequest.fits(applied)) WaymarkNetwork.CHANNEL.sendToAll(new MessageEditApply(applied));
+        else for (MessageBlob part : MessageBlob.split(MessageBlob.EDIT, applied))
+            WaymarkNetwork.CHANNEL.sendToAll(part);
     }
 }

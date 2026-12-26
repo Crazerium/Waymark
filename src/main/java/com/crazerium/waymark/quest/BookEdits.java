@@ -24,6 +24,8 @@ import com.google.gson.JsonPrimitive;
  */
 public final class BookEdits {
 
+    public static final String UNDO = "undo";
+    public static final String REDO = "redo";
     public static final String MOVE_QUEST = "move_quest";
     public static final String MOVE_QUESTS = "move_quests";
     public static final String COPY_QUESTS = "copy_quests";
@@ -88,6 +90,10 @@ public final class BookEdits {
     }
 
     private BookEdits() {}
+
+    public static JsonObject history(boolean redo) {
+        return op(redo ? REDO : UNDO);
+    }
 
     /** A selection consists of original quests from one chapter. One offset preserves their relative positions. */
     public static JsonObject group(String action, Collection<Quest> quests, Chapter target, double dx, double dy) {
@@ -174,7 +180,7 @@ public final class BookEdits {
         return op;
     }
 
-    private static JsonObject op(String name) {
+    static JsonObject op(String name) {
         JsonObject op = new JsonObject();
         op.addProperty("op", name);
         return op;
@@ -364,7 +370,7 @@ public final class BookEdits {
         return false;
     }
 
-    private static Quest quest(QuestBook book, JsonObject op, String key) {
+    static Quest quest(QuestBook book, JsonObject op, String key) {
         Quest quest = book.getQuest(Ids.parse(JsonUtil.getString(op, key, "")));
         if (quest == null) throw new IllegalArgumentException("No such quest: " + op.get(key));
         return quest;
@@ -386,13 +392,13 @@ public final class BookEdits {
         return quests;
     }
 
-    private static Chapter chapter(QuestBook book, JsonObject op) {
+    static Chapter chapter(QuestBook book, JsonObject op) {
         QuestObject o = book.get(Ids.parse(JsonUtil.getString(op, "chapter", "")));
         if (!(o instanceof Chapter)) throw new IllegalArgumentException("No such chapter: " + op.get("chapter"));
         return (Chapter) o;
     }
 
-    private static QuestLink link(Chapter chapter, JsonObject op) {
+    static QuestLink link(Chapter chapter, JsonObject op) {
         List<QuestLink> links = chapter.getLinks();
         int index = JsonUtil.getInt(op, "index", -1);
         if (index < 0 || index >= links.size()) throw new IllegalArgumentException("No such link: " + index);
