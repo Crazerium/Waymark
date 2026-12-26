@@ -44,6 +44,7 @@ import com.crazerium.waymark.quest.task.CraftTask;
 import com.crazerium.waymark.quest.task.FluidTask;
 import com.crazerium.waymark.quest.task.ItemTask;
 import com.crazerium.waymark.quest.task.KillTask;
+import com.crazerium.waymark.quest.task.MetricTask;
 import com.google.gson.JsonObject;
 
 import cpw.mods.fml.common.network.simpleimpl.IMessage;
@@ -64,6 +65,42 @@ public final class ServerProgress {
     private static final List<KillTask> killTasks = new ArrayList<>();
     private static final List<Quest> repeatableQuests = new ArrayList<>();
 
+    // Server integrations send actual work, never packets from a quest screen. Coalesce each owner's
+    // contributions to keep packet rates independent of machine count and EU/t.
+    private static final Set<UUID> connected = new HashSet<>();
+    private static final Map<String, List<MetricTask>> metrics = new HashMap<>();
+    private static final Map<UUID, Map<MetricTask, Long>> meters = new HashMap<>();
+
+    public static void onMetric(UUID owner, String metric, long amount) {
+        if (amount <= 0 || storage == null || !connected.contains(owner)) return;
+        List<MetricTask> matching = metrics.get(metric);
+        if (matching == null) return;
+        TeamProgress team = teams.get(lastTeam.get(owner));
+        if (team == null) return;
+        for (MetricTask task : matching) {
+            if (team.isComplete(task) || !team.canProgress(task.getQuest())) continue;
+            Map<MetricTask, Long> totals = meters.computeIfAbsent(owner, id -> new HashMap<>());
+            totals.put(task, task.advance(totals.getOrDefault(task, 0L), amount));
+        }
+    }
+
+    private static void flushMetrics(UUID owner) {
+        Map<MetricTask, Long> totals = meters.remove(owner);
+        if (totals == null) return;
+        TeamProgress team = teams.get(lastTeam.get(owner));
+        if (team == null) return;
+        for (Map.Entry<MetricTask, Long> entry : totals.entrySet()) {
+            MetricTask task = entry.getKey();
+            if (!team.isComplete(task) && team.canProgress(task.getQuest()))
+                setProgress(team, task, task.advance(team.getProgress(task), entry.getValue()));
+        }
+    }
+
+    static void logout(UUID owner) {
+        flushMetrics(owner);
+        connected.remove(owner);
+    }
+
     private ServerProgress() {}
 
     public static void load(File worldDir) {
@@ -80,7 +117,10 @@ public final class ServerProgress {
         storage = null;
         teams.clear();
         autoDetectedTasks.clear();
+        meters.clear();
+        metrics.clear();
         lastTeam.clear();
+        connected.clear();
         watched.clear();
         networkCounts.clear();
         networkFluids.clear();
@@ -99,6 +139,8 @@ public final class ServerProgress {
         networkFluids.clear();
         networkCheckedAt.clear();
         dependents.clear();
+        meters.clear();
+        metrics.clear();
         craftTasks.clear();
         repeatableQuests.clear();
         killTasks.clear();
@@ -109,6 +151,13 @@ public final class ServerProgress {
             for (Task task : quest.getTasks()) {
                 if (task instanceof ItemTask && task.isAutoDetected()) heldItems.add((ItemTask) task);
                 else if (task.isAutoDetected()) autoDetectedTasks.add(task);
+                if (task instanceof MetricTask) {
+                    MetricTask m = (MetricTask) task;
+                    if (!m.metric()
+                        .isEmpty())
+                        metrics.computeIfAbsent(m.metric(), k -> new ArrayList<>())
+                            .add(m);
+                }
                 if (task instanceof CraftTask) craftTasks.add((CraftTask) task);
                 if (task instanceof KillTask) killTasks.add((KillTask) task);
             }
@@ -202,6 +251,7 @@ public final class ServerProgress {
     }
 
     public static void syncPlayer(EntityPlayerMP player) {
+        connected.add(player.getUniqueID());
         QuestBook book = ServerQuests.get();
         checkTeamChange(player);
         TeamProgress team = get(player);
@@ -215,6 +265,7 @@ public final class ServerProgress {
     }
 
     public static void detect(EntityPlayerMP player) {
+        flushMetrics(player.getUniqueID());
         checkTeamChange(player);
         TeamProgress team = get(player);
         checkRepeats(team, player);
@@ -449,6 +500,10 @@ public final class ServerProgress {
     }
 
     public static void reset(TeamProgress team) {
+        meters.keySet()
+            .removeIf(
+                owner -> team.getId()
+                    .equals(lastTeam.get(owner)));
         team.reset();
         for (EntityPlayerMP player : onlineMembers(team)) syncPlayer(player);
     }

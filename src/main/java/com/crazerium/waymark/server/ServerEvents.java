@@ -20,6 +20,7 @@ public class ServerEvents {
     @SubscribeEvent
     public void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.player instanceof EntityPlayerMP) {
+            ServerProgress.logout(event.player.getUniqueID());
             ServerProgress.watch(event.player.getUniqueID(), new long[0]);
             ServerImages.logout(event.player.getUniqueID());
         }

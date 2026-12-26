@@ -8,6 +8,7 @@ import com.crazerium.waymark.quest.reward.ChoiceReward;
 import com.crazerium.waymark.quest.reward.CommandReward;
 import com.crazerium.waymark.quest.reward.CompleteQuestReward;
 import com.crazerium.waymark.quest.reward.ItemReward;
+import com.crazerium.waymark.quest.reward.KitReward;
 import com.crazerium.waymark.quest.reward.XpReward;
 import com.crazerium.waymark.quest.task.CheckmarkTask;
 import com.crazerium.waymark.quest.task.CraftTask;
@@ -15,6 +16,7 @@ import com.crazerium.waymark.quest.task.FluidTask;
 import com.crazerium.waymark.quest.task.ItemTask;
 import com.crazerium.waymark.quest.task.KillTask;
 import com.crazerium.waymark.quest.task.LocationTask;
+import com.crazerium.waymark.quest.task.MetricTask;
 
 /** Task and reward types that ship with Waymark. */
 public final class BuiltinTypes {
@@ -43,6 +45,11 @@ public final class BuiltinTypes {
     public static final RewardType<CompleteQuestReward> COMPLETE_QUEST_REWARD = RewardType
         .register("complete_quest", CompleteQuestReward::new)
         .withIcon(new ItemStack(Items.book));
+
+    public static final TaskType<MetricTask> METRIC_TASK = TaskType.register("metric", MetricTask::new)
+        .withIcon(new ItemStack(Items.comparator));
+    public static final RewardType<KitReward> KIT_REWARD = RewardType.register("kit", KitReward::new)
+        .withIcon(new ItemStack(Blocks.ender_chest));
 
     private BuiltinTypes() {}
 

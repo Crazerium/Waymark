@@ -21,6 +21,7 @@ import com.crazerium.waymark.quest.Task;
 import com.crazerium.waymark.quest.reward.ChoiceReward;
 import com.crazerium.waymark.quest.reward.CompleteQuestReward;
 import com.crazerium.waymark.quest.reward.ItemReward;
+import com.crazerium.waymark.quest.reward.KitReward;
 import com.crazerium.waymark.quest.task.CraftTask;
 import com.crazerium.waymark.quest.task.ItemFilter;
 import com.crazerium.waymark.quest.task.ItemTask;
@@ -93,7 +94,10 @@ final class QuestSearch {
                 details.append('\n')
                     .append(name(reward::getTitle));
                 if (reward instanceof ItemReward) addItem(details, ((ItemReward) reward).getItem());
-                if (reward instanceof ChoiceReward) {
+                if (reward instanceof KitReward) {
+                    for (java.util.List<ItemStack> kit : ((KitReward) reward).getKits())
+                        for (ItemStack item : kit) addItem(details, item);
+                } else if (reward instanceof ChoiceReward) {
                     for (ItemStack choice : ((ChoiceReward) reward).getChoices()) addItem(details, choice);
                 }
             }

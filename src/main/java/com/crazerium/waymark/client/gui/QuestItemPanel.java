@@ -49,7 +49,8 @@ final class QuestItemPanel {
     }
 
     void blur() {
-        if (search.isFocused()) {
+        // The book clears focus before layout, including the first time the catalog opens.
+        if (search != null && search.isFocused()) {
             search.setFocused(false);
             Keyboard.enableRepeatEvents(false);
         }

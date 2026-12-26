@@ -23,6 +23,7 @@ import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.Reward;
 import com.crazerium.waymark.quest.Task;
 import com.crazerium.waymark.quest.reward.ChoiceReward;
+import com.crazerium.waymark.quest.reward.KitReward;
 import com.crazerium.waymark.util.Ids;
 import com.crazerium.waymark.util.JsonUtil;
 import com.google.gson.JsonArray;
@@ -376,7 +377,44 @@ class QuestView {
         areas.add(new Area(p[0] - 1, p[1] - 1, 18, 18, () -> openTypeMenu(p[0], p[1] + 18, isTask), null));
     }
 
+    private void drawKits(FontRenderer font, int mx, int my, KitReward reward) {
+        List<List<ItemStack>> kits = reward.getKits();
+        String heading = I18n.format("waymark.reward.kit");
+        int cw = Math.max(130, font.getStringWidth(heading) + 18);
+        for (List<ItemStack> kit : kits) cw = Math.max(cw, Math.min(9, kit.size()) * CELL + 32);
+        int ch = 24;
+        for (List<ItemStack> kit : kits) ch += ((kit.size() + 8) / 9) * CELL + 6;
+        int left = x + (w - cw) / 2, row = y + (h - ch) / 2;
+        GuiUtil.frame(left, row, cw, ch, 0xFF171D28, 0xFFFFAA22);
+        font.drawString(heading, left + 8, row + 6, 0xFFCC66);
+        row += 18;
+        for (int i = 0; i < kits.size(); i++) {
+            List<ItemStack> kit = kits.get(i);
+            int rh = ((kit.size() + 8) / 9) * CELL + 4;
+            boolean hover = GuiUtil.inside(mx, my, left + 5, row, cw - 10, rh);
+            GuiUtil.frame(left + 5, row, cw - 10, rh, hover ? 0xFF394867 : 0xFF232C3C, hover ? 0xFFFFC74A : 0xFF485569);
+            font.drawString(Integer.toString(i + 1), left + 11, row + (rh - 8) / 2, 0xD6E6FF);
+            for (int j = 0; j < kit.size(); j++) {
+                int ix = left + 24 + j % 9 * CELL, iy = row + 3 + j / 9 * CELL;
+                ItemStack stack = kit.get(j);
+                GuiUtil.item(stack, ix, iy);
+                if (stack.stackSize > 1) smallText(font, compact(stack.stackSize), ix + 17, iy + 12);
+                if (GuiUtil.inside(mx, my, ix, iy, 16, 16)) screen.showItemTooltip(stack, mx, my);
+            }
+            int choice = i;
+            choiceAreas.add(new Area(left + 5, row, cw - 10, rh, () -> {
+                ClientQuests.claim(reward, choice);
+                choosing = null;
+            }, null));
+            row += rh + 2;
+        }
+    }
+
     private void drawChoices(FontRenderer font, int mx, int my) {
+        if (choosing instanceof KitReward) {
+            drawKits(font, mx, my, (KitReward) choosing);
+            return;
+        }
         List<ItemStack> choices = choosing.getChoices();
         int cw = Math.min(9, choices.size()) * CELL + 12;
         int ch = ((choices.size() + 8) / 9) * CELL + 26;
