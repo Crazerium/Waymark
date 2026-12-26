@@ -2,6 +2,7 @@ package com.crazerium.waymark.quest;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,7 @@ public class Quest extends QuestObject {
     private int cachedVersion;
     /** Dependencies that still count but whose line is not drawn, to keep busy maps readable. */
     private final Set<Long> hiddenLines = new HashSet<>();
+    private final Map<Long, LineStyle> lineStyles = new HashMap<>();
 
     private String title = "";
     private String subtitle = "";
@@ -236,10 +238,12 @@ public class Quest extends QuestObject {
         if (quest != this && !dependencies.contains(quest.getId())) dependencies.add(quest.getId());
     }
 
-    /** Also removes hidden line flags for prerequisites that no longer exist. */
+    /** Remove all drawing metadata for prerequisites that no longer exist. */
     boolean removeDependencies(Set<Long> ids) {
         if (!dependencies.removeAll(ids)) return false;
         hiddenLines.removeAll(ids);
+        lineStyles.keySet()
+            .removeAll(ids);
         getBook().markChanged();
         return true;
     }
@@ -248,6 +252,18 @@ public class Quest extends QuestObject {
         getBook().markChanged();
         dependencies.remove(quest.getId());
         hiddenLines.remove(quest.getId());
+        lineStyles.remove(quest.getId());
+    }
+
+    public LineStyle getLineStyle(Quest dependency) {
+        return lineStyles.isEmpty() ? LineStyle.DEFAULT
+            : lineStyles.getOrDefault(dependency.getId(), LineStyle.DEFAULT);
+    }
+
+    void setLineStyle(Quest dependency, LineStyle style) {
+        if (!dependencies.contains(dependency.getId())) throw new IllegalArgumentException("No such dependency");
+        if (style.sameAs(LineStyle.DEFAULT)) lineStyles.remove(dependency.getId());
+        else lineStyles.put(dependency.getId(), style);
     }
 
     public boolean isLineHidden(Quest dependency) {
@@ -308,6 +324,14 @@ public class Quest extends QuestObject {
             JsonArray hidden = new JsonArray();
             for (long id : dependencies) if (hiddenLines.contains(id)) hidden.add(new JsonPrimitive(Ids.format(id)));
             if (hidden.size() > 0) json.add("hidden_lines", hidden);
+            if (!lineStyles.isEmpty()) {
+                JsonObject styles = new JsonObject();
+                for (long id : dependencies) {
+                    LineStyle style = lineStyles.get(id);
+                    if (style != null) styles.add(Ids.format(id), style.toJson());
+                }
+                json.add("line_styles", styles);
+            }
         }
         if (dependencyMode != LogicMode.ALL) json.addProperty("dependency_mode", dependencyMode.key());
         if (taskMode != LogicMode.ALL) json.addProperty("task_mode", taskMode.key());
@@ -357,7 +381,7 @@ public class Quest extends QuestObject {
         JsonObject data = new JsonObject();
         for (Map.Entry<String, JsonElement> e : json.entrySet()) data.add(e.getKey(), e.getValue());
         JsonObject current = toJson();
-        for (String key : new String[] { "x", "y", "dependencies", "hidden_lines" }) {
+        for (String key : new String[] { "x", "y", "dependencies", "hidden_lines", "line_styles" }) {
             data.remove(key);
             if (current.has(key)) data.add(key, current.get(key));
         }
@@ -367,6 +391,7 @@ public class Quest extends QuestObject {
         rewards.clear();
         dependencies.clear();
         hiddenLines.clear();
+        lineStyles.clear();
         icon = null;
         readJson(data);
     }
@@ -390,6 +415,20 @@ public class Quest extends QuestObject {
         for (String dep : JsonUtil.getStringList(json, "hidden_lines")) {
             long id = Ids.parse(dep);
             if (dependencies.contains(id)) hiddenLines.add(id);
+        }
+        JsonObject styles = JsonUtil.getObject(json, "line_styles");
+        if (styles != null) for (Map.Entry<String, JsonElement> entry : styles.entrySet()) {
+            long id = Ids.parse(entry.getKey());
+            if (!dependencies.contains(id) || !entry.getValue()
+                .isJsonObject()) continue;
+            try {
+                LineStyle style = LineStyle.read(
+                    entry.getValue()
+                        .getAsJsonObject());
+                if (!style.sameAs(LineStyle.DEFAULT)) lineStyles.put(id, style);
+            } catch (IllegalArgumentException ignored) {
+                // A malformed visual override in a chapter file must not discard the prerequisite.
+            }
         }
         dependencyMode = LogicMode.fromKey(JsonUtil.getString(json, "dependency_mode", "all"));
         taskMode = LogicMode.fromKey(JsonUtil.getString(json, "task_mode", "all"));

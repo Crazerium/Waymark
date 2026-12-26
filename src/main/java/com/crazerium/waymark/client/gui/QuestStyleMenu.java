@@ -97,7 +97,7 @@ final class QuestStyleMenu extends ContextMenu {
         else menu.addSwatch(text, choice.getAsInt(), action);
     }
 
-    private static String hex(int rgb) {
+    static String hex(int rgb) {
         return String.format(Locale.ROOT, "#%06X", rgb);
     }
 
@@ -110,11 +110,16 @@ final class QuestStyleMenu extends ContextMenu {
 
     static TextPrompt colorPrompt(FontRenderer font, int width, int height, int current,
         Consumer<JsonPrimitive> accept) {
+        return colorPrompt(font, width, height, current, "waymark.style.hex", accept);
+    }
+
+    static TextPrompt colorPrompt(FontRenderer font, int width, int height, int current, String heading,
+        Consumer<JsonPrimitive> accept) {
         return new TextPrompt(
             font,
             width,
             height,
-            I18n.format("waymark.style.hex"),
+            I18n.format(heading),
             current == Quest.AUTO_COLOR ? "" : hex(current),
             32,
             text -> accept.accept(new JsonPrimitive(parseColor(text))),

@@ -5,6 +5,7 @@ import net.minecraft.client.renderer.Tessellator;
 import org.lwjgl.opengl.GL11;
 
 import com.crazerium.waymark.client.QuestState;
+import com.crazerium.waymark.quest.LineStyle;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestShape;
 
@@ -72,28 +73,56 @@ final class MapArt {
         end();
     }
 
-    /** A dark keyline keeps connections readable on light illustrations. */
-    static void path(double x, double y, double tx, double ty, double zoom, boolean done, boolean focused, int fromHalf,
-        int toHalf, QuestShape fromShape, QuestShape toShape) {
-        double dx = tx - x, dy = ty - y;
-        double length = Math.sqrt(dx * dx + dy * dy);
-        if (length < 1) return;
-        double ux = dx / length, uy = dy / length;
-        double radius = Math.max(0.65, Math.min(1.75, zoom)) + (focused ? 0.4 : 0);
-        int tint = focused ? 0xFFFFDA85 : done ? 0xFF54C9A6 : 0xFF71849E;
-        stroke(x, y, tx, ty, ux, uy, radius + 1, 0xD0070E1A);
-        stroke(x, y, tx, ty, ux, uy, radius, tint);
-
-        if (zoom < 0.5 || length < 14) return;
-        double start = fromShape.reach(ux, uy, fromHalf);
-        double gap = length - start - toShape.reach(-ux, -uy, toHalf);
-        if (gap < 14) return;
-        double distance = start + gap * 0.58;
-        double tipX = x + ux * distance, tipY = y + uy * distance;
-        double a = Math.min(5, 2.5 + zoom);
+    /** A dark keyline separates dependencies from the chapter artwork. */
+    static void path(DependencyPath path, boolean done, boolean focused, boolean picked, int left, int top, int width,
+        int height) {
+        double radius = path.radius + (focused ? 0.4 : 0);
+        int tint = path.style.color != Quest.AUTO_COLOR ? 0xFF000000 | path.style.color
+            : focused ? 0xFFFFDA85 : done ? 0xFF54C9A6 : 0xFF71849E;
+        int outline = picked ? 0xFF8FDEFF : 0xD0070E1A;
+        double outer = radius + (picked ? 1.6 : 1);
+        if (path.style.kind == LineStyle.Kind.DASHED) {
+            double ux = path.ux(1), uy = path.uy(1);
+            double first = path.firstDash(left, top, width, height);
+            double limit = path.dashLimit(left, top, width, height);
+            int count = Math.min(width + height + 32, (int) Math.ceil((limit - first) / path.dashPeriod));
+            for (int i = 0; i < count; i++) {
+                double at = first + i * path.dashPeriod;
+                double start = Math.max(0, at), end = Math.min(path.length(), at + path.dashLength);
+                if (start >= end) continue;
+                double x = path.x[0] + start * ux, y = path.y[0] + start * uy;
+                double tx = path.x[0] + end * ux, ty = path.y[0] + end * uy;
+                stroke(x, y, tx, ty, ux, uy, outer, outline);
+                stroke(x, y, tx, ty, ux, uy, radius, tint);
+            }
+        } else {
+            // Finish all of the outline first so internal joins never show a dark seam.
+            polyline(path, outer, outline);
+            polyline(path, radius, tint);
+        }
+        if (path.arrow == 0) return;
+        double ux = path.ux(path.arrow), uy = path.uy(path.arrow);
         for (int sign = -1; sign <= 1; sign += 2) {
-            double ex = tipX - a * (ux + sign * uy), ey = tipY - a * (uy - sign * ux);
-            stroke(ex, ey, tipX, tipY, (ux + sign * uy) * 0.707, (uy - sign * ux) * 0.707, radius, tint);
+            double ex = path.tipX - path.arrowSize * (ux + sign * uy);
+            double ey = path.tipY - path.arrowSize * (uy - sign * ux);
+            stroke(ex, ey, path.tipX, path.tipY, (ux + sign * uy) * 0.707, (uy - sign * ux) * 0.707, radius, tint);
+        }
+    }
+
+    private static void polyline(DependencyPath path, double radius, int tint) {
+        double overlap = path.style.kind == LineStyle.Kind.ORTHOGONAL ? radius : radius * 0.2;
+        for (int i = 1; i <= path.segments; i++) {
+            double ux = path.ux(i), uy = path.uy(i);
+            double start = i == 1 ? 0 : overlap, end = i == path.segments ? 0 : overlap;
+            stroke(
+                path.x[i - 1] - ux * start,
+                path.y[i - 1] - uy * start,
+                path.x[i] + ux * end,
+                path.y[i] + uy * end,
+                ux,
+                uy,
+                radius,
+                tint);
         }
     }
 

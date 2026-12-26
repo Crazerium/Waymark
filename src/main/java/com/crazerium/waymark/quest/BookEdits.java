@@ -41,6 +41,7 @@ public final class BookEdits {
     public static final String DELETE_QUESTS = "delete_quests";
     public static final String DELETE_LINK = "delete_link";
     public static final String TOGGLE_DEPENDENCY = "toggle_dependency";
+    public static final String SET_LINE_STYLE = "set_line_style";
     public static final String UPDATE_QUEST = "update_quest";
     public static final String MOVE_QUEST_TO_CHAPTER = "move_quest_to_chapter";
     public static final String ADD_LINK = "add_link";
@@ -218,6 +219,14 @@ public final class BookEdits {
         return op;
     }
 
+    public static JsonObject lineStyle(Quest quest, Quest dependency, LineStyle style) {
+        JsonObject op = op(SET_LINE_STYLE);
+        op.addProperty("quest", Ids.format(quest.getId()));
+        op.addProperty("dependency", Ids.format(dependency.getId()));
+        op.add("data", style.toJson());
+        return op;
+    }
+
     /**
      * Replaces a quest's properties, tasks and rewards with {@code data} (quest JSON from the editor). The server
      * gives tasks and rewards without a usable id a new one before applying.
@@ -346,6 +355,13 @@ public final class BookEdits {
                 Chapter chapter = chapter(book, op);
                 chapter.removeLink(link(chapter, op));
                 changed.add(chapter);
+                break;
+            }
+            case SET_LINE_STYLE: {
+                Quest quest = quest(book, op, "quest");
+                Quest dependency = quest(book, op, "dependency");
+                quest.setLineStyle(dependency, LineStyle.read(JsonUtil.getObject(op, "data")));
+                changed.add(quest.getChapter());
                 break;
             }
             case TOGGLE_DEPENDENCY: {

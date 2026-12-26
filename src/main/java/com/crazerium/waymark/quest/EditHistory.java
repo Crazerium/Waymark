@@ -229,6 +229,11 @@ public final class EditHistory {
                 positions.add("moves", moves);
                 return positions;
             }
+            case BookEdits.SET_LINE_STYLE: {
+                Quest quest = BookEdits.quest(book, op, "quest");
+                Quest dependency = BookEdits.quest(book, op, "dependency");
+                return BookEdits.lineStyle(quest, dependency, quest.getLineStyle(dependency));
+            }
             case BookEdits.TOGGLE_DEPENDENCY:
                 return snapshot(
                     BookEdits.quest(book, op, "quest")

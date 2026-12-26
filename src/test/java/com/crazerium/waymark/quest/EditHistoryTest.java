@@ -177,6 +177,163 @@ class EditHistoryTest {
     }
 
     @Test
+    void lineStylesArePerPrerequisiteAndSurviveReloadAndHistory(@TempDir File directory) throws IOException {
+        b.addDependency(a);
+        b.addDependency(c);
+        b.setLineHidden(a, true);
+        first.addLink(c, 9, 9);
+        assertFalse(
+            b.toJson()
+                .has("line_styles"));
+        QuestBookStorage storage = new QuestBookStorage(directory);
+        storage.save(book);
+        LineStyle curve = new LineStyle(LineStyle.Kind.CURVED, 0x0080A2, 5);
+        LineStyle dashed = new LineStyle(LineStyle.Kind.DASHED, 0, 1);
+        roundTrip(BookEdits.lineStyle(b, c, curve));
+        assertTrue(
+            b.getLineStyle(a)
+                .sameAs(LineStyle.DEFAULT));
+        assertTrue(
+            b.getLineStyle(c)
+                .sameAs(curve));
+        assertTrue(b.isLineHidden(a));
+        EditHistory.Result result = edit(BookEdits.lineStyle(b, c, dashed));
+        assertEquals(Collections.singleton(first), result.changed);
+        storage.saveChapters(book, result.changed);
+        assertEquals(BookSync.write(book), BookSync.write(storage.load()));
+        assertTrue(
+            storage.load()
+                .getQuest(b.getId())
+                .getLineStyle(c)
+                .sameAs(dashed));
+        edit(BookEdits.history(false));
+        assertTrue(
+            b.getLineStyle(c)
+                .sameAs(curve));
+        roundTrip(BookEdits.lineStyle(b, c, LineStyle.DEFAULT));
+        assertFalse(
+            b.toJson()
+                .has("line_styles"));
+        assertEquals(Arrays.asList(a, c), b.getDependencies());
+        assertTrue(b.isLineHidden(a));
+    }
+
+    @Test
+    void malformedAndOrphanedLineStylesLeaveOtherDependenciesIntact() {
+        b.addDependency(a);
+        b.addDependency(c);
+        LineStyle curve = new LineStyle(LineStyle.Kind.CURVED, 0xFFA726, 3);
+        edit(BookEdits.lineStyle(b, c, curve));
+        JsonObject saved = BookSync.write(book);
+        JsonObject styles = saved.getAsJsonArray("chapters")
+            .get(0)
+            .getAsJsonObject()
+            .getAsJsonArray("quests")
+            .get(1)
+            .getAsJsonObject()
+            .getAsJsonObject("line_styles");
+        JsonObject broken = curve.toJson();
+        broken.addProperty("width", -1);
+        styles.add(Ids.format(a.getId()), broken);
+        styles.add(Ids.format(b.getId()), curve.toJson());
+        Quest loaded = BookSync.read(saved)
+            .getQuest(b.getId());
+        assertEquals(b.getDependencyIds(), loaded.getDependencyIds());
+        assertTrue(
+            loaded.getLineStyle(a)
+                .sameAs(LineStyle.DEFAULT));
+        assertTrue(
+            loaded.getLineStyle(c)
+                .sameAs(curve));
+        assertEquals(b.toJson(), loaded.toJson());
+    }
+
+    @Test
+    void removingAndRestoringStyledDependenciesKeepsOnlyExistingLines() {
+        b.addDependency(a);
+        b.addDependency(c);
+        LineStyle style = new LineStyle(LineStyle.Kind.ORTHOGONAL, Quest.AUTO_COLOR, 8);
+        edit(BookEdits.lineStyle(b, a, style));
+        edit(BookEdits.lineStyle(b, c, style));
+        JsonObject before = BookSync.write(book);
+        edit(BookEdits.toggleDependency(b, a));
+        assertTrue(
+            b.getLineStyle(a)
+                .sameAs(LineStyle.DEFAULT));
+        assertTrue(
+            b.getLineStyle(c)
+                .sameAs(style));
+        edit(BookEdits.history(false));
+        assertEquals(before, BookSync.write(book));
+        roundTrip(BookEdits.deleteQuest(c));
+        assertFalse(
+            book.getQuest(b.getId())
+                .toJson()
+                .getAsJsonObject("line_styles")
+                .has(Ids.format(c.getId())));
+    }
+
+    @Test
+    void copyingAStyledBranchRemapsInternalButNotExternalLines() {
+        b.addDependency(a);
+        b.addDependency(c);
+        LineStyle internal = new LineStyle(LineStyle.Kind.DASHED, 0xFF5500, 3);
+        LineStyle external = new LineStyle(LineStyle.Kind.CURVED, 0xFFFFFF, 1);
+        edit(BookEdits.lineStyle(b, a, internal));
+        edit(BookEdits.lineStyle(b, c, external));
+        JsonObject copy = BookEdits.group(BookEdits.COPY_QUESTS, Arrays.asList(a, b), first, 3, 0);
+        QuestCopies.assignIds(book, copy);
+        edit(copy);
+        Quest from = first.getQuests()
+            .get(2),
+            to = first.getQuests()
+                .get(3);
+        assertTrue(
+            to.getLineStyle(from)
+                .sameAs(internal));
+        assertTrue(
+            to.getLineStyle(c)
+                .sameAs(external));
+        assertTrue(
+            to.getLineStyle(a)
+                .sameAs(LineStyle.DEFAULT));
+        JsonObject rename = to.toJson();
+        rename.remove("line_styles");
+        rename.addProperty("title", "Renamed");
+        edit(BookEdits.updateQuest(to, rename));
+        assertTrue(
+            to.getLineStyle(from)
+                .sameAs(internal));
+        assertTrue(
+            to.getLineStyle(c)
+                .sameAs(external));
+    }
+
+    @Test
+    void invalidLineEditsDoNotChangeDependenciesOrPolluteHistory() {
+        b.addDependency(a);
+        JsonObject before = BookSync.write(book);
+        for (String invalid : Arrays.asList(
+            "{'style':'wrong','color':0,'width':2}",
+            "{'style':'curved','color':-2,'width':2}",
+            "{'style':'curved','color':16777216,'width':2}",
+            "{'style':'curved','color':0,'width':1.5}",
+            "{'style':'straight','color':0,'width':9}",
+            "{'style':'dashed','color':0,'width':0}",
+            "{'style':'orthogonal','color':'0','width':2}",
+            "{}")) {
+            JsonObject op = BookEdits.lineStyle(b, a, LineStyle.DEFAULT);
+            op.add("data", new JsonParser().parse(invalid));
+            assertThrows(IllegalArgumentException.class, () -> history.apply(author, op));
+        }
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> history.apply(author, BookEdits.lineStyle(b, c, LineStyle.DEFAULT)));
+        assertEquals(before, BookSync.write(book));
+        assertEquals("nothing_to_undo", history.apply(author, BookEdits.history(false)).feedback);
+    }
+
+    @Test
     void movesAndBranchingHistory() {
         edit(BookEdits.moveQuest(a, 2, 3));
         edit(BookEdits.moveQuest(a, 4, 5));

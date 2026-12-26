@@ -3,6 +3,7 @@ package com.crazerium.waymark.quest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import com.crazerium.waymark.util.Ids;
@@ -54,6 +55,13 @@ public final class QuestCopies {
                 for (String ref : JsonUtil.getStringList(data, key))
                     refs.add(new JsonPrimitive(JsonUtil.getString(ids, ref, ref)));
                 data.add(key, refs);
+            }
+            JsonObject styles = JsonUtil.getObject(data, "line_styles");
+            if (styles != null) {
+                JsonObject remapped = new JsonObject();
+                for (Map.Entry<String, JsonElement> entry : styles.entrySet())
+                    remapped.add(JsonUtil.getString(ids, entry.getKey(), entry.getKey()), entry.getValue());
+                data.add("line_styles", remapped);
             }
             for (JsonElement task : JsonUtil.getArray(data, "tasks"))
                 replaceId(book, ids, used, task.getAsJsonObject());

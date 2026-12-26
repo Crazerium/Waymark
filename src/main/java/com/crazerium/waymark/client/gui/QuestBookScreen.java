@@ -32,6 +32,7 @@ import com.crazerium.waymark.progress.TeamProgress;
 import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.Chapter;
 import com.crazerium.waymark.quest.ChapterImage;
+import com.crazerium.waymark.quest.LineStyle;
 import com.crazerium.waymark.quest.MapDecoration;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
@@ -96,6 +97,7 @@ public class QuestBookScreen extends GuiScreen {
     private boolean dragMoved;
     private Node dragNode;
     private final DecorationEditor art = new DecorationEditor(this);
+    private final DependencyPath linePath = new DependencyPath();
     private final Set<Quest> selected = new LinkedHashSet<>();
     /** The first entry is the anchor placed at the paste position. References stay local to this book screen. */
     private final List<Quest> clipboard = new ArrayList<>();
@@ -374,7 +376,8 @@ public class QuestBookScreen extends GuiScreen {
         if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
         cancelDrag();
         if (menu instanceof AlignmentMenu || menu instanceof DecorationEditor.StyleMenu
-            || menu instanceof QuestStyleMenu) menu = null;
+            || menu instanceof QuestStyleMenu
+            || menu instanceof LineStyleMenu) menu = null;
         if (book != cachedBook) {
             selected.clear();
             clipboard.clear();
@@ -532,6 +535,7 @@ public class QuestBookScreen extends GuiScreen {
         if (menu instanceof AlignmentMenu) ((AlignmentMenu) menu).previewAt(mx, my);
         if (menu instanceof DecorationEditor.StyleMenu) ((DecorationEditor.StyleMenu) menu).previewAt(mx, my);
         if (menu instanceof QuestStyleMenu) ((QuestStyleMenu) menu).previewAt(mx, my);
+        if (menu instanceof LineStyleMenu) ((LineStyleMenu) menu).previewAt(mx, my);
         boolean blocked = questView != null || menu != null || prompt != null;
         int hx = blocked ? -1 : mx;
         int hy = blocked ? -1 : my;
@@ -653,6 +657,7 @@ public class QuestBookScreen extends GuiScreen {
             }
             String text;
             if (menu instanceof AlignmentMenu) text = I18n.format("waymark.align.hint");
+            else if (menu instanceof LineStyleMenu) text = ((LineStyleMenu) menu).title();
             else if (menu instanceof QuestStyleMenu)
                 text = I18n.format("waymark.style.hint", ((QuestStyleMenu) menu).count());
             else if (selected.size() > 1) text = I18n.format("waymark.batch.selected", selected.size())
@@ -841,6 +846,70 @@ public class QuestBookScreen extends GuiScreen {
         return false;
     }
 
+    private static final class LineHit {
+
+        final Node from, to;
+
+        LineHit(Node from, Node to) {
+            this.from = from;
+            this.to = to;
+        }
+    }
+
+    private boolean projectLine(Node from, Node to, LineStyle style) {
+        double x = screenX(from), y = screenY(from), tx = screenX(to), ty = screenY(to);
+        double margin = 12 + (style.kind == LineStyle.Kind.CURVED ? 24 * zoom : 0);
+        if (Math.max(x, tx) < canvasX - margin || Math.min(x, tx) > canvasX + canvasW + margin
+            || Math.max(y, ty) < canvasY - margin
+            || Math.min(y, ty) > canvasY + canvasH + margin) return false;
+        return linePath.set(x, y, tx, ty, from.shape, halfSize(from), to.shape, halfSize(to), zoom, style);
+    }
+
+    private void drawLine(Node from, boolean focused, boolean picked) {
+        boolean done = from.state == QuestState.COMPLETED || from.state == QuestState.CLAIMABLE;
+        MapArt.path(linePath, done, focused, picked, canvasX, canvasY, canvasW, canvasH);
+    }
+
+    /** Project the same visible dependencies for rendering and clicks, including cross-chapter links. */
+    private LineHit connections(List<Node> nodes, Node hovered, int mx, int my, boolean draw) {
+        Map<Long, Node> byQuest = new HashMap<>();
+        for (Node node : nodes) byQuest.putIfAbsent(node.quest.getId(), node);
+        LineStyleMenu styles = menu instanceof LineStyleMenu ? (LineStyleMenu) menu : null;
+        List<LineHit> previews = styles == null ? Collections.emptyList() : new ArrayList<>();
+        LineHit closest = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (Node to : nodes) {
+            for (Quest dep : to.quest.getDependencies()) {
+                if (to.quest.isLineHidden(dep)) continue;
+                Node from = byQuest.get(dep.getId());
+                if (from == null) continue;
+                if (styles != null && styles.matches(to.quest, dep)) {
+                    previews.add(new LineHit(from, to));
+                    continue;
+                }
+                if (!projectLine(from, to, to.quest.getLineStyle(dep))) continue;
+                if (mx >= 0) {
+                    double distance = linePath.pick(mx, my);
+                    if (distance < best) {
+                        best = distance;
+                        closest = new LineHit(from, to);
+                    }
+                }
+                if (draw) drawLine(from, from == hovered || to == hovered, false);
+            }
+        }
+        // Draw the edited connection last so shared sections remain visible even on dense maps.
+        for (LineHit line : previews) {
+            if (draw && projectLine(line.from, line.to, styles.preview()))
+                drawLine(line.from, false, styles.highlight());
+        }
+        if (draw && closest != null) {
+            projectLine(closest.from, closest.to, closest.to.quest.getLineStyle(closest.from.quest));
+            drawLine(closest.from, false, true);
+        }
+        return closest;
+    }
+
     private void drawCanvas(int mx, int my) {
         drawCanvas(mx, my, chapter == null ? Collections.emptyList() : chapter.getBackgrounds());
     }
@@ -863,40 +932,14 @@ public class QuestBookScreen extends GuiScreen {
         BackgroundScreen.drawLayers(this, layers, canvasX, canvasY, canvasW, canvasH);
 
         List<Node> nodes = nodes();
-        Map<Long, Node> byQuest = new HashMap<>();
-        for (Node n : nodes) byQuest.putIfAbsent(n.quest.getId(), n);
-
-        // Lines join whatever is on this map, so links pull in connections to other chapters' quests.
         Node hoveredNode = nodeAt(nodes, mx, my);
         Quest hovered = hoveredNode != null ? hoveredNode.quest : null;
         boolean hoverArt = hovered == null && drag == Drag.NONE
             && GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH);
         art.draw(chapter, hoverArt ? mx : -1, my, menu);
         MapArt.begin();
-        for (Node n : nodes) {
-            for (Quest dep : n.quest.getDependencies()) {
-                if (n.quest.isLineHidden(dep)) continue;
-                Node from = byQuest.get(dep.getId());
-                if (from == null) continue;
-                double x = screenX(from), y = screenY(from), tx = screenX(n), ty = screenY(n);
-                if (Math.max(x, tx) < canvasX - 8 || Math.min(x, tx) > canvasX + canvasW + 8
-                    || Math.max(y, ty) < canvasY - 8
-                    || Math.min(y, ty) > canvasY + canvasH + 8) continue;
-                boolean done = from.state == QuestState.COMPLETED || from.state == QuestState.CLAIMABLE;
-                MapArt.path(
-                    x,
-                    y,
-                    tx,
-                    ty,
-                    zoom,
-                    done,
-                    from == hoveredNode || n == hoveredNode,
-                    halfSize(from),
-                    halfSize(n),
-                    from.shape,
-                    n.shape);
-            }
-        }
+        boolean pickLine = hoverArt && isEditing() && !isAltKeyDown();
+        LineHit line = connections(nodes, hoveredNode, pickLine ? mx : -1, my, true);
 
         List<Node> visible = new ArrayList<>();
         long now = System.currentTimeMillis();
@@ -968,6 +1011,13 @@ public class QuestBookScreen extends GuiScreen {
         }
         GuiUtil.endScissor();
 
+        if (line != null) {
+            String endpoints = LineStyleMenu.endpoints(line.from.quest, line.to.quest);
+            List<String> info = new ArrayList<>();
+            info.add(GuiUtil.trim(fontRendererObj, endpoints, Math.min(230, width / 2 - 20)));
+            info.add("§b" + I18n.format("waymark.line.hint"));
+            showTooltip(info, mx, my);
+        }
         if (hovered != null && drag == Drag.NONE) {
             List<String> lines = questTooltip(hovered);
             setHoveredStack(hovered.getIcon());
@@ -1015,7 +1065,8 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (menu != null) {
             ContextMenu clicked = menu;
-            if ((clicked instanceof AlignmentMenu || clicked instanceof QuestStyleMenu) && button != 0) menu = null;
+            if ((clicked instanceof AlignmentMenu || clicked instanceof QuestStyleMenu
+                || clicked instanceof LineStyleMenu) && button != 0) menu = null;
             else if (!clicked.mouseClicked(mx, my)) {
                 // A command may have opened a submenu.
                 if (menu == clicked) menu = null;
@@ -1086,12 +1137,15 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
         if (chapter == null || !GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH)) return;
-        Node node = nodeAt(nodes(), mx, my);
+        List<Node> nodes = nodes();
+        Node node = nodeAt(nodes, mx, my);
         DecorationView decoration = isEditing() && (node == null || button == 1 && isAltKeyDown())
             ? art.hit(chapter, mx, my)
             : null;
         if (button == 1 && editMode) {
-            if (decoration != null) art.editMenu(chapter, decoration.item, mx, my);
+            LineHit line = node == null && !isAltKeyDown() ? connections(nodes, null, mx, my, false) : null;
+            if (line != null) menu = new LineStyleMenu(this, mx, my, line.to.quest, line.from.quest);
+            else if (decoration != null) art.editMenu(chapter, decoration.item, mx, my);
             else openEditMenu(node, mx, my);
             return;
         }
@@ -1273,6 +1327,16 @@ public class QuestBookScreen extends GuiScreen {
         });
     }
 
+    void openLineColor(int current, java.util.function.IntConsumer onAccept) {
+        prompt = QuestStyleMenu.colorPrompt(
+            fontRendererObj,
+            width,
+            height,
+            current,
+            "waymark.line.hex",
+            rgb -> onAccept.accept(rgb.getAsInt()));
+    }
+
     void openMapMenu(int mx, int my) {
         if (isEditing() && chapter != null) openEditMenu(null, mx, my);
     }
@@ -1359,6 +1423,17 @@ public class QuestBookScreen extends GuiScreen {
                 }
             });
         }
+        List<Quest> sources = new ArrayList<>();
+        for (Quest source : node.quest.getDependencies()) {
+            if (node.quest.isLineHidden(source)) continue;
+            if (source.getChapter() == chapter || chapter.getLinks()
+                .stream()
+                .anyMatch(link -> link.getQuestId() == source.getId())) sources.add(source);
+        }
+        if (!sources.isEmpty()) menu.add("§b" + I18n.format("waymark.line.incoming", sources.size()), () -> {
+            if (isEditing() && book == ClientQuests.getBook() && version == book.getVersion())
+                menu = LineStyleMenu.incoming(this, mx, my, node.quest, sources, 0);
+        });
     }
 
     private boolean canEditSelection() {
