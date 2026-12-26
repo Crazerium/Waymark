@@ -14,6 +14,7 @@ import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
 import com.crazerium.waymark.client.ClientQuests;
+import com.crazerium.waymark.network.MessageEditRequest;
 import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.Reward;
@@ -39,8 +40,6 @@ public class QuestEditScreen extends GuiScreen {
     private static final String[] MODES = { "all", "any", "one" };
     private static final String[] VISIBILITY = { "always", "unlocked", "completed", "never" };
     private static final int ROW = 18;
-    /** Packets carry at most 32767 bytes; leave room for the rest of the message. */
-    private static final int MAX_JSON = 30000;
 
     private final GuiScreen parent;
     private final Quest quest;
@@ -530,8 +529,7 @@ public class QuestEditScreen extends GuiScreen {
         if (rewardArray.size() > 0) data.add("rewards", rewardArray);
 
         JsonObject op = BookEdits.updateQuest(quest, data);
-        if (op.toString()
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_JSON) {
+        if (!MessageEditRequest.fits(op)) {
             error = I18n.format("waymark.edit.too_big");
             return;
         }

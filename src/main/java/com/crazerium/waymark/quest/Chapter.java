@@ -111,6 +111,16 @@ public class Chapter extends QuestObject {
         book.unregister(quest);
     }
 
+    /** Transfer within the same book. The quest, tasks and rewards stay registered with their original ids. */
+    void moveHere(Quest quest) {
+        Chapter from = quest.getChapter();
+        if (from == this) return;
+        if (from.book != book || !from.quests.remove(quest)) throw new IllegalArgumentException("Invalid quest move");
+        quest.setChapter(this);
+        quests.add(quest);
+        removeLinksTo(quest.getId());
+    }
+
     public JsonObject toJson() {
         JsonObject json = new JsonObject();
         json.addProperty("id", Ids.format(getId()));

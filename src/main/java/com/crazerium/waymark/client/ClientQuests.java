@@ -3,6 +3,7 @@ package com.crazerium.waymark.client;
 import java.util.UUID;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.ChatComponentTranslation;
 
 import com.crazerium.waymark.Waymark;
 import com.crazerium.waymark.network.MessageClaimReward;
@@ -41,6 +42,11 @@ public final class ClientQuests {
 
     /** Asks the server to make an editor change; if accepted it comes back through {@link #applyEdit}. */
     public static void sendEdit(JsonObject op) {
+        if (!MessageEditRequest.fits(op)) {
+            Minecraft.getMinecraft().thePlayer
+                .addChatMessage(new ChatComponentTranslation("waymark.edit.request_too_big"));
+            return;
+        }
         WaymarkNetwork.CHANNEL.sendToServer(new MessageEditRequest(op));
     }
 

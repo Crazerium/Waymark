@@ -1,6 +1,8 @@
 package com.crazerium.waymark.quest;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -9,7 +11,10 @@ import java.util.Set;
 
 import com.crazerium.waymark.util.Ids;
 import com.crazerium.waymark.util.JsonUtil;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 
 /**
  * Changes to the quest book made in the editor. An edit is a small JSON object such as
@@ -20,6 +25,9 @@ import com.google.gson.JsonObject;
 public final class BookEdits {
 
     public static final String MOVE_QUEST = "move_quest";
+    public static final String MOVE_QUESTS = "move_quests";
+    public static final String COPY_QUESTS = "copy_quests";
+    public static final String LINK_QUESTS = "link_quests";
     public static final String MOVE_LINK = "move_link";
     public static final String CREATE_QUEST = "create_quest";
     public static final String DELETE_QUEST = "delete_quest";
@@ -80,6 +88,26 @@ public final class BookEdits {
     }
 
     private BookEdits() {}
+
+    /** A selection consists of original quests from one chapter. One offset preserves their relative positions. */
+    public static JsonObject group(String action, Collection<Quest> quests, Chapter target, double dx, double dy) {
+        if (quests.isEmpty()) throw new IllegalArgumentException("Empty quest selection");
+        JsonObject op = op(action);
+        op.addProperty(
+            "source",
+            Ids.format(
+                quests.iterator()
+                    .next()
+                    .getChapter()
+                    .getId()));
+        op.addProperty("chapter", Ids.format(target.getId()));
+        op.addProperty("dx", dx);
+        op.addProperty("dy", dy);
+        JsonArray ids = new JsonArray();
+        for (Quest q : quests) ids.add(new JsonPrimitive(Ids.format(q.getId())));
+        op.add("quests", ids);
+        return op;
+    }
 
     public static JsonObject moveQuest(Quest quest, double x, double y) {
         JsonObject op = op(MOVE_QUEST);
@@ -167,6 +195,34 @@ public final class BookEdits {
                 changed.add(quest.getChapter());
                 break;
             }
+            case MOVE_QUESTS:
+            case LINK_QUESTS:
+            case COPY_QUESTS: {
+                Chapter target = chapter(book, op);
+                List<Quest> quests = selection(book, op);
+                Chapter source = quests.get(0)
+                    .getChapter();
+                double dx = coord(op, "dx"), dy = coord(op, "dy");
+                // Check the entire drop before moving even the first quest.
+                for (Quest q : quests) {
+                    validateCoord(q.getX() + dx, "x");
+                    validateCoord(q.getY() + dy, "y");
+                }
+                if (COPY_QUESTS.equals(name)) {
+                    QuestCopies.apply(quests, target, dx, dy, op);
+                } else if (LINK_QUESTS.equals(name)) {
+                    if (source == target) throw new IllegalArgumentException("The quests are already in this chapter");
+                    for (Quest q : quests) target.addLink(q, q.getX() + dx, q.getY() + dy);
+                } else {
+                    for (Quest q : quests) {
+                        q.setPosition(q.getX() + dx, q.getY() + dy);
+                        target.moveHere(q);
+                    }
+                    changed.add(source);
+                }
+                changed.add(target);
+                break;
+            }
             case MOVE_LINK: {
                 Chapter chapter = chapter(book, op);
                 link(chapter, op).setPosition(coord(op, "x"), coord(op, "y"));
@@ -224,12 +280,7 @@ public final class BookEdits {
                 Chapter from = quest.getChapter();
                 Chapter to = chapter(book, op);
                 if (from == to) break;
-                JsonObject json = quest.toJson();
-                from.removeQuest(quest);
-                Quest moved = to.createQuest(quest.getId(), quest.getX(), quest.getY());
-                moved.readJson(json);
-                // A link to the quest in its new home chapter would now show it twice.
-                to.removeLinksTo(quest.getId());
+                to.moveHere(quest);
                 changed.add(from);
                 changed.add(to);
                 break;
@@ -319,6 +370,22 @@ public final class BookEdits {
         return quest;
     }
 
+    static List<Quest> selection(QuestBook book, JsonObject op) {
+        long source = Ids.parse(JsonUtil.getString(op, "source", ""));
+        List<Quest> quests = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        for (JsonElement entry : JsonUtil.getArray(op, "quests")) {
+            long id = entry.isJsonPrimitive() ? Ids.parse(entry.getAsString()) : Ids.NONE;
+            Quest q = book.getQuest(id);
+            if (q == null || q.getChapter()
+                .getId() != source || !seen.add(id))
+                throw new IllegalArgumentException("Invalid or outdated quest selection");
+            quests.add(q);
+        }
+        if (quests.isEmpty()) throw new IllegalArgumentException("Empty quest selection");
+        return quests;
+    }
+
     private static Chapter chapter(QuestBook book, JsonObject op) {
         QuestObject o = book.get(Ids.parse(JsonUtil.getString(op, "chapter", "")));
         if (!(o instanceof Chapter)) throw new IllegalArgumentException("No such chapter: " + op.get("chapter"));
@@ -333,7 +400,10 @@ public final class BookEdits {
     }
 
     private static double coord(JsonObject op, String key) {
-        double v = JsonUtil.getDouble(op, key, Double.NaN);
+        return validateCoord(JsonUtil.getDouble(op, key, Double.NaN), key);
+    }
+
+    private static double validateCoord(double v, String key) {
         if (Double.isNaN(v) || Double.isInfinite(v) || Math.abs(v) > 100000)
             throw new IllegalArgumentException("Bad coordinate " + key);
         return v;

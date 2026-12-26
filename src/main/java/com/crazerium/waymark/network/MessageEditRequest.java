@@ -1,5 +1,7 @@
 package com.crazerium.waymark.network;
 
+import java.nio.charset.StandardCharsets;
+
 import com.crazerium.waymark.server.ServerEditor;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -19,6 +21,12 @@ public class MessageEditRequest implements IMessage {
 
     public MessageEditRequest(JsonObject op) {
         json = op.toString();
+    }
+
+    /** ByteBufUtils.writeUTF8String uses a two-byte VarInt length, i.e. 14 bits. */
+    public static boolean fits(JsonObject op) {
+        return op.toString()
+            .getBytes(StandardCharsets.UTF_8).length < (1 << 14);
     }
 
     public JsonObject op() {

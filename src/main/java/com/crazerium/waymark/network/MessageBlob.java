@@ -26,6 +26,7 @@ public class MessageBlob implements IMessage {
     public static final byte BOOK = 0;
     public static final byte PROGRESS = 1;
     public static final byte IMAGE = 2;
+    public static final byte EDIT = 3;
 
     /** Below the 32767 byte limit of a vanilla custom payload packet, with room for the header. */
     public static final int PART_SIZE = 30000;
@@ -89,11 +90,11 @@ public class MessageBlob implements IMessage {
 
     public static class Handler implements IMessageHandler<MessageBlob, IMessage> {
 
-        private static final ByteArrayOutputStream[] buffers = new ByteArrayOutputStream[3];
+        private static final ByteArrayOutputStream[] buffers = new ByteArrayOutputStream[EDIT + 1];
 
         @Override
         public IMessage onMessage(MessageBlob message, MessageContext ctx) {
-            if (message.kind < BOOK || message.kind > IMAGE) return null;
+            if (message.kind < BOOK || message.kind > EDIT) return null;
             // Parts arrive in order on one connection; part 0 starts a new document.
             if (message.part == 0) buffers[message.kind] = new ByteArrayOutputStream();
             ByteArrayOutputStream buffer = buffers[message.kind];
@@ -109,6 +110,7 @@ public class MessageBlob implements IMessage {
             JsonObject json = new JsonParser().parse(Compression.gunzip(buffer.toByteArray()))
                 .getAsJsonObject();
             if (message.kind == BOOK) ClientQuests.setBook(BookSync.read(json));
+            else if (message.kind == EDIT) ClientQuests.applyEdit(json);
             else ClientQuests.setProgress(json);
             return null;
         }

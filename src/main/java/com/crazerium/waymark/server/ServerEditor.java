@@ -9,12 +9,15 @@ import net.minecraft.util.ChatStyle;
 import net.minecraft.util.EnumChatFormatting;
 
 import com.crazerium.waymark.Waymark;
+import com.crazerium.waymark.network.MessageBlob;
 import com.crazerium.waymark.network.MessageEditApply;
+import com.crazerium.waymark.network.MessageEditRequest;
 import com.crazerium.waymark.network.WaymarkNetwork;
 import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.Chapter;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
+import com.crazerium.waymark.quest.QuestCopies;
 import com.crazerium.waymark.quest.Reward;
 import com.crazerium.waymark.quest.Task;
 import com.crazerium.waymark.util.Ids;
@@ -82,6 +85,7 @@ public final class ServerEditor {
 
         Set<Chapter> changed;
         try {
+            if (BookEdits.COPY_QUESTS.equals(name)) QuestCopies.assignIds(book, op);
             changed = BookEdits.apply(book, op);
         } catch (IllegalArgumentException e) {
             ChatComponentText message = new ChatComponentText(e.getMessage());
@@ -89,8 +93,16 @@ public final class ServerEditor {
             player.addChatMessage(message);
             return;
         }
-        Waymark.LOG.info("{} edited quests: {}", player.getCommandSenderName(), op);
+        Waymark.LOG.info(
+            "{} edited quests: {}",
+            player.getCommandSenderName(),
+            op.has("quests") ? name + " ("
+                + JsonUtil.getArray(op, "quests")
+                    .size()
+                + ")" : op);
         ServerQuests.onEdited(changed);
-        WaymarkNetwork.CHANNEL.sendToAll(new MessageEditApply(op));
+        // The extra ids assigned by the server can push a valid request over Forge's string limit.
+        if (MessageEditRequest.fits(op)) WaymarkNetwork.CHANNEL.sendToAll(new MessageEditApply(op));
+        else for (MessageBlob part : MessageBlob.split(MessageBlob.EDIT, op)) WaymarkNetwork.CHANNEL.sendToAll(part);
     }
 }

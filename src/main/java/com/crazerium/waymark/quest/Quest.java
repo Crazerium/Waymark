@@ -21,7 +21,7 @@ import com.google.gson.JsonPrimitive;
 
 public class Quest extends QuestObject {
 
-    private final Chapter chapter;
+    private Chapter chapter;
     private final List<Task> tasks = new ArrayList<>();
     private final List<Reward> rewards = new ArrayList<>();
     private final List<Long> dependencies = new ArrayList<>();
@@ -57,6 +57,10 @@ public class Quest extends QuestObject {
 
     public Chapter getChapter() {
         return chapter;
+    }
+
+    void setChapter(Chapter chapter) {
+        this.chapter = chapter;
     }
 
     public String getTitle() {
