@@ -44,6 +44,7 @@ import com.crazerium.waymark.quest.task.CraftTask;
 import com.crazerium.waymark.quest.task.FluidTask;
 import com.crazerium.waymark.quest.task.ItemTask;
 import com.crazerium.waymark.quest.task.KillTask;
+import com.google.gson.JsonObject;
 
 import cpw.mods.fml.common.network.simpleimpl.IMessage;
 
@@ -147,7 +148,13 @@ public final class ServerProgress {
     }
 
     private static void sendProgress(EntityPlayerMP player, TeamProgress team) {
-        for (MessageBlob part : MessageBlob.split(MessageBlob.PROGRESS, team.toJson()))
+        // A local server can assign a different UUID from the one in the client's session.
+        JsonObject snapshot = team.toJson();
+        snapshot.addProperty(
+            "viewer",
+            player.getUniqueID()
+                .toString());
+        for (MessageBlob part : MessageBlob.split(MessageBlob.PROGRESS, snapshot))
             WaymarkNetwork.CHANNEL.sendTo(part, player);
     }
 

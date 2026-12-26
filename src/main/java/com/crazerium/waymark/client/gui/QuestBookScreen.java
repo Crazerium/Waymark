@@ -61,10 +61,14 @@ public class QuestBookScreen extends GuiScreen {
 
     private static final int MARGIN = 8;
     private static final int HEADER = 18;
-    private static final int LIST_FULL = 110;
+
+    private int listWidth() {
+        return Math.max(110, Math.min(160, width / 4));
+    }
+
     /** Width of the folded chapter list: just the chapter icons. */
     private static final int LIST_COLLAPSED = 24;
-    private static final int ROW = 20;
+    private static final int ROW = 18;
     private static final int CATALOG_BUTTON = 28;
     /** Screen pixels per quest position unit at zoom 1. */
     static final int GRID = 28;
@@ -75,10 +79,13 @@ public class QuestBookScreen extends GuiScreen {
     // Kept between openings so the book reopens where the player left it.
     private static long lastChapterId;
     private static final Map<Long, double[]> savedViews = new HashMap<>();
+    private static final Map<String, Boolean> openGroups = new HashMap<>();
+    private final ChapterList chapterList = new ChapterList(openGroups);
 
     public static void clearViews() {
         lastChapterId = 0;
         savedViews.clear();
+        openGroups.clear();
     }
 
     private Chapter chapter;
@@ -157,13 +164,13 @@ public class QuestBookScreen extends GuiScreen {
         listH = height - listY - MARGIN;
         boolean pinned = ClientSettings.isChapterListPinned();
         // A pinned list takes its own column; an unpinned one only keeps its folded strip and opens over the map.
-        if (pinned) listW = LIST_FULL;
+        if (pinned) listW = listWidth();
         int right = width - MARGIN;
         if (itemPanel != null) {
             itemPanel.blur();
             right = itemPanel.layout(fontRendererObj, right, listY, listH);
         }
-        layoutCanvas(listX + (pinned ? LIST_FULL : LIST_COLLAPSED) + 4, listY, right, height - MARGIN);
+        layoutCanvas(listX + (pinned ? listWidth() : LIST_COLLAPSED) + 4, listY, right, height - MARGIN);
         if (questView != null) questView.layout();
     }
 
@@ -217,9 +224,7 @@ public class QuestBookScreen extends GuiScreen {
     private void locateQuest(Quest quest, boolean details) {
         closeQuest();
         selectChapter(quest.getChapter());
-        int index = quest.getBook()
-            .getChapters()
-            .indexOf(chapter);
+        int index = chapterList.reveal(chapter);
         listScroll = Math.max(0, index * ROW - (listH - ROW) / 2);
         zoom = Math.max(1, zoom);
         panX = -quest.getX() * GRID * zoom;
@@ -327,6 +332,7 @@ public class QuestBookScreen extends GuiScreen {
 
     /** A restored chapter has new objects with the same ids. Keep the current view instead of centering it again. */
     private void refresh(QuestBook book) {
+        chapterList.refresh(book);
         if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
         QuestObject found = book.get(chapter == null ? lastChapterId : chapter.getId());
         if (chapter != null && found instanceof Chapter) {
@@ -841,14 +847,14 @@ public class QuestBookScreen extends GuiScreen {
      */
     private void updateListWidth(int mx, int my) {
         if (ClientSettings.isChapterListPinned()) {
-            listW = LIST_FULL;
+            listW = listWidth();
             return;
         }
         boolean dragging = dragMoved && (drag == Drag.CHAPTER || drag == Drag.MOVE);
         boolean hovered = GuiUtil.inside(mx, my, listX, listY, listW, listH);
-        boolean nearForDrag = dragging && mx < listX + LIST_FULL;
+        boolean nearForDrag = dragging && mx < listX + listWidth();
         if (drag == Drag.SELECT) return;
-        int target = hovered || nearForDrag || drag == Drag.CHAPTER ? LIST_FULL : LIST_COLLAPSED;
+        int target = hovered || nearForDrag || drag == Drag.CHAPTER ? listWidth() : LIST_COLLAPSED;
         int step = Math.max(1, Math.abs(target - listW) / 3);
         listW = listW < target ? Math.min(target, listW + step) : Math.max(target, listW - step);
     }
@@ -894,6 +900,36 @@ public class QuestBookScreen extends GuiScreen {
             my);
     }
 
+    private void drawGroup(ChapterList.Row row, int y, boolean hover, int mx, int my) {
+        boolean expanded = chapterList.isOpen(row.group);
+        boolean active = chapter != null && row.group.equals(chapter.getGroup());
+        int color = active || hover ? 0xFF84E7FB : 0xFFA8BAD0;
+        GuiUtil.rect(listX + 1, y, listW - 2, ROW - 1, hover ? 0xFF29435B : active ? 0xFF19384B : 0xF41B2638);
+        if (active) GuiUtil.rect(listX + 1, y, 2, ROW - 1, color);
+        for (int i = 0; i < 4; i++) {
+            if (expanded) GuiUtil.rect(listX + 8 + i, y + 7 + i, 7 - i * 2, 1, color);
+            else GuiUtil.rect(listX + 10 + i, y + 5 + i, 1, 7 - i * 2, color);
+        }
+        String title = GuiUtil.colorCodes(row.group);
+        if (listW >= 60) {
+            String count = Integer.toString(row.children.size());
+            int countX = listX + listW - 10 - fontRendererObj.getStringWidth(count);
+            fontRendererObj
+                .drawString(GuiUtil.trim(fontRendererObj, title, countX - listX - 23), listX + 19, y + 5, color);
+            fontRendererObj.drawString(count, countX, y + 5, 0xFF96A9C0);
+        }
+        boolean reward = row.hasReward(claimableChapters);
+        if (reward) GuiUtil.rect(listX + listW - 7, y + 7, 4, 4, QuestState.CLAIMABLE.color);
+        if (hover && drag == Drag.NONE) {
+            List<String> info = new ArrayList<>();
+            info.add(title);
+            info.add("§7" + I18n.format(expanded ? "waymark.group.collapse" : "waymark.group.expand"));
+            if (reward) info.add("§e" + I18n.format("waymark.group.rewards"));
+            if (editMode) info.add("§b" + I18n.format("waymark.group.edit_hint"));
+            showTooltip(info, mx, my);
+        }
+    }
+
     private void drawChapterList(QuestBook book, int mx, int my) {
         GuiUtil.frame(listX, listY, listW, listH, 0xC0101018, 0xFF404860);
         List<Chapter> chapters = book.getChapters();
@@ -903,24 +939,35 @@ public class QuestBookScreen extends GuiScreen {
             if (my < listY + 16) listScroll -= 4;
             else if (my > listY + listH - 16) listScroll += 4;
         }
-        listScroll = Math.max(0, Math.min(listScroll, chapters.size() * ROW - (listH - 4)));
+        List<ChapterList.Row> shown = chapterList.rows();
+        listScroll = Math.max(0, Math.min(listScroll, shown.size() * ROW - (listH - 4)));
 
         GuiUtil.scissor(listX + 1, listY + 1, listW - 2, listH - 2);
         boolean mouseInList = GuiUtil.inside(mx, my, listX, listY, listW, listH);
         boolean draggingChapter = drag == Drag.CHAPTER && dragMoved && dragChapter < chapters.size();
         Chapter dragged = draggingChapter ? chapters.get(dragChapter) : null;
-        // While a chapter is dragged the list is drawn in the order it would have if dropped now.
-        List<Chapter> shown = chapters;
-        if (draggingChapter) {
-            shown = new ArrayList<>(chapters);
-            shown.remove(dragged);
-            shown.add(dropTarget(my, chapters.size()), dragged);
+        ChapterList.Row drop = draggingChapter ? dropTarget(my) : null;
+        if (drop != null && !drop.header() && drop.group.equals(dragged.getGroup())) {
+            // Preview the reorder without shifting headings or unrelated groups.
+            int from = chapterList.reveal(dragged);
+            int to = shown.indexOf(drop);
+            if (from >= 0 && to >= 0) {
+                shown = new ArrayList<>(shown);
+                shown.add(to, shown.remove(from));
+            }
         }
         Chapter hoveredChapter = null;
         for (int i = 0; i < shown.size(); i++) {
             int y = listY + 2 + i * ROW - listScroll;
             if (y + ROW < listY || y > listY + listH) continue;
-            Chapter c = shown.get(i);
+            ChapterList.Row row = shown.get(i);
+            boolean rowHovered = mouseInList && GuiUtil.inside(mx, my, listX, y, listW, ROW);
+            if (row.header()) {
+                drawGroup(row, y, rowHovered, mx, my);
+                if (drop == row) GuiUtil.frame(listX + 1, y, listW - 2, ROW, 0x30FFCC00, 0xFFFFCC00);
+                continue;
+            }
+            Chapter c = row.chapter;
             boolean selected = c == chapter;
             if (c == dragged) GuiUtil.frame(listX + 1, y, listW - 2, ROW, 0x50FFCC00, 0xFFFFCC00);
             else if (selected) {
@@ -929,19 +976,21 @@ public class QuestBookScreen extends GuiScreen {
             } else if (!draggingChapter && mouseInList && GuiUtil.inside(mx, my, listX, y, listW, ROW))
                 GuiUtil.rect(listX + 1, y, listW - 2, ROW, 0x30FFFFFF);
 
-            GuiUtil.item(chapterIcon(c), listX + 3, y + 2);
+            int indent = row.group.isEmpty() || listW < 60 ? 0 : 11;
+            if (indent > 0) GuiUtil.rect(listX + 10, y, 1, ROW, 0xFF334963);
+            GuiUtil.item(chapterIcon(c), listX + 3 + indent, y + 1);
             String title = c.getTitle()
                 .isEmpty() ? c.getFilename() : GuiUtil.colorCodes(c.getTitle());
             // Titles only once the list has opened far enough to fit some text.
             if (listW >= 60) fontRendererObj.drawString(
-                GuiUtil.trim(fontRendererObj, title, listW - 32),
-                listX + 22,
-                y + 6,
+                GuiUtil.trim(fontRendererObj, title, listW - 32 - indent),
+                listX + 22 + indent,
+                y + 5,
                 selected ? 0xFFFFFF : c.lockedBy() != null ? 0x858E9D : 0xC0C0C0);
             if (claimableChapters.contains(c)) GuiUtil.rect(listX + listW - 8, y + 8, 4, 4, QuestState.CLAIMABLE.color);
-            boolean rowHovered = mouseInList && GuiUtil.inside(mx, my, listX, y, listW, ROW);
             // A quest being dragged over a chapter shows where it will go.
-            if (drag == Drag.MOVE && dragMoved && rowHovered && c != chapter)
+            if ((drag == Drag.MOVE && dragMoved && rowHovered && c != chapter)
+                || (drop == row && !drop.group.equals(dragged.getGroup())))
                 GuiUtil.frame(listX + 1, y, listW - 2, ROW, 0x30FFCC00, 0xFFFFCC00);
             if (rowHovered && drag == Drag.NONE) hoveredChapter = c;
         }
@@ -1361,25 +1410,28 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
         if (GuiUtil.inside(mx, my, listX, listY, listW, listH)) {
-            int index = (my - listY - 2 + listScroll) / ROW;
-            List<Chapter> chapters = ClientQuests.getBook()
-                .getChapters();
-            Chapter clicked = index >= 0 && index < chapters.size() ? chapters.get(index) : null;
+            ChapterList.Row row = rowAt(my);
+            Chapter clicked = row == null ? null : row.chapter;
             if (button == 1 && editMode) {
-                openChapterMenu(clicked, index, chapters.size(), mx, my);
+                openChapterMenu(row, mx, my);
+                return;
+            }
+            if (button == 0 && row != null && row.header()) {
+                chapterList.setOpen(row.group, !chapterList.isOpen(row.group));
+                playClick();
                 return;
             }
             if (button == 0 && editMode && clicked != null) {
                 // Selecting happens on release, so the same press can also start dragging the chapter.
                 drag = Drag.CHAPTER;
-                dragChapter = index;
+                dragChapter = row.index;
                 dragMoved = false;
                 dragStartX = lastMouseX = mx;
                 dragStartY = lastMouseY = my;
                 return;
             }
             if (clicked != null && clicked != chapter) {
-                selectChapter(chapters.get(index));
+                selectChapter(clicked);
                 playClick();
             }
             return;
@@ -1511,14 +1563,18 @@ public class QuestBookScreen extends GuiScreen {
                 }
                 return;
             }
-            int target = dropTarget(my, chapters.size());
-            if (target != dragChapter) ClientQuests.sendEdit(BookEdits.moveChapter(dragged, target));
+            ChapterList.Row target = dropTarget(my);
+            if (target != null && (target.index != dragChapter || !target.group.equals(dragged.getGroup()))) {
+                chapterList.setOpen(target.group, true);
+                ClientQuests.sendEdit(BookEdits.moveChapter(dragged, target.index, target.group));
+            }
             return;
         }
 
         if (finished == Drag.MOVE && dragMoved && GuiUtil.inside(mx, my, listX, listY, listW, listH)) {
             // Dropped on a chapter: move the quest there, or with Alt leave it and add a link to it there.
-            Chapter target = chapterAt(my, chapters);
+            ChapterList.Row row = rowAt(my);
+            Chapter target = row == null ? null : row.chapter;
             if (target == null || target == chapter) return;
             if (isSelected(from)) {
                 String action = isAltKeyDown() ? BookEdits.LINK_QUESTS : BookEdits.MOVE_QUESTS;
@@ -1684,26 +1740,69 @@ public class QuestBookScreen extends GuiScreen {
         return Keyboard.isKeyDown(Keyboard.KEY_LMENU) || Keyboard.isKeyDown(Keyboard.KEY_RMENU);
     }
 
-    private Chapter chapterAt(int my, List<Chapter> chapters) {
-        int index = (my - listY - 2 + listScroll) / ROW;
-        return my >= listY + 2 && index < chapters.size() ? chapters.get(index) : null;
+    private ChapterList.Row rowAt(int my) {
+        int offset = my - listY - 2 + listScroll;
+        return offset < 0 ? null : chapterList.at(offset / ROW);
     }
 
-    /**
-     * Where the dragged chapter ends up if dropped now: the row under the mouse, counted in the list without the
-     * dragged chapter, so the preview and the drop always agree.
-     */
-    private int dropTarget(int my, int count) {
+    private ChapterList.Row dropTarget(int my) {
         int index = (my - listY - 2 + listScroll) / ROW;
-        return Math.max(0, Math.min(count - 1, index));
+        return chapterList.at(
+            Math.max(
+                0,
+                Math.min(
+                    chapterList.rows()
+                        .size() - 1,
+                    index)));
     }
 
-    private void openChapterMenu(Chapter clicked, int index, int count, int mx, int my) {
+    private void groupPrompt(String key, String initial, java.util.function.Consumer<String> accept) {
+        prompt = new TextPrompt(fontRendererObj, width, height, I18n.format(key), initial, 96, value -> {
+            String name = value.trim();
+            if (!name.isEmpty() && !name.equals(initial)) accept.accept(name);
+        });
+    }
+
+    private void openChapterMenu(ChapterList.Row row, int mx, int my) {
         menu = new ContextMenu(mx, my);
+        Chapter clicked = row == null ? null : row.chapter;
+        String group = row == null ? "" : row.group;
+        if (!group.isEmpty()) menu.add(I18n.format("waymark.group.add"), () -> {
+            openPrompt(I18n.format("waymark.group.child_title"), "", value -> {
+                if (value.trim()
+                    .isEmpty()) return;
+                chapterList.setOpen(group, true);
+                ClientQuests.sendEdit(BookEdits.createChapter(value.trim(), group));
+            });
+        });
+        if (row != null && row.header())
+            menu.add(I18n.format("waymark.group.rename"), () -> groupPrompt("waymark.group.rename", group, name -> {
+                if (chapterList.contains(name)) {
+                    ClientQuests.editorMessage("waymark.group.duplicate");
+                    return;
+                }
+                chapterList.setOpen(name, chapterList.isOpen(group));
+                ClientQuests.sendEdit(BookEdits.renameGroup(group, name));
+            }));
+        menu.add(I18n.format("waymark.group.create"), () -> groupPrompt("waymark.group.name", "", name -> {
+            if (chapterList.contains(name)) {
+                ClientQuests.editorMessage("waymark.group.duplicate");
+                return;
+            }
+            chapterList.setOpen(name, true);
+            ClientQuests.sendEdit(BookEdits.createChapter(I18n.format("waymark.edit.new_chapter_title"), name));
+        }));
         menu.add(
             I18n.format("waymark.edit.new_chapter"),
             () -> ClientQuests.sendEdit(BookEdits.createChapter(I18n.format("waymark.edit.new_chapter_title"))));
         if (clicked == null) return;
+        menu.add(I18n.format("waymark.group.move"), () -> groupPrompt("waymark.group.move", group, name -> {
+            chapterList.setOpen(name, true);
+            ClientQuests.sendEdit(BookEdits.moveChapter(clicked, row.index, name));
+        }));
+        if (!group.isEmpty()) menu.add(
+            I18n.format("waymark.group.remove"),
+            () -> ClientQuests.sendEdit(BookEdits.moveChapter(clicked, row.index, "")));
         menu.add(
             I18n.format("waymark.edit.edit_chapter"),
             () -> mc.displayGuiScreen(new ChapterEditScreen(this, clicked)));

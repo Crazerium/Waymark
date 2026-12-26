@@ -53,6 +53,7 @@ public final class BookEdits {
     public static final String DECORATION = "decoration";
     public static final String DELETE_CHAPTER = "delete_chapter";
     public static final String MOVE_CHAPTER = "move_chapter";
+    public static final String RENAME_GROUP = "rename_chapter_group";
 
     /** Moves a quest to another chapter, keeping its id, so progress and dependencies stay. */
     public static JsonObject moveQuestToChapter(Quest quest, Chapter chapter) {
@@ -73,9 +74,29 @@ public final class BookEdits {
 
     /** The server fills in "id" and "filename" before applying. */
     public static JsonObject createChapter(String title) {
+        return createChapter(title, "");
+    }
+
+    public static JsonObject createChapter(String title, String group) {
         JsonObject op = op(CREATE_CHAPTER);
         op.addProperty("title", title);
+        if (!group.isEmpty()) op.addProperty("group", group);
         return op;
+    }
+
+    public static JsonObject renameGroup(String from, String to) {
+        JsonObject op = op(RENAME_GROUP);
+        op.addProperty("from", from);
+        op.addProperty("to", to);
+        return op;
+    }
+
+    private static String groupName(JsonObject op, String key) {
+        String label = JsonUtil.getString(op, key, "")
+            .trim();
+        if (label.length() > 96 || label.indexOf('\n') >= 0 || label.indexOf('\r') >= 0)
+            throw new IllegalArgumentException("Invalid chapter group name");
+        return label;
     }
 
     /** {@code data} holds "title", "description" and "icon", as in a chapter file. */
@@ -113,7 +134,12 @@ public final class BookEdits {
     }
 
     public static JsonObject moveChapter(Chapter chapter, int index) {
+        return moveChapter(chapter, index, chapter.getGroup());
+    }
+
+    public static JsonObject moveChapter(Chapter chapter, int index, String group) {
         JsonObject op = op(MOVE_CHAPTER);
+        op.addProperty("group", group);
         op.addProperty("chapter", Ids.format(chapter.getId()));
         op.addProperty("index", index);
         return op;
@@ -433,6 +459,7 @@ public final class BookEdits {
                     .equals(filename)) throw new IllegalArgumentException("Chapter file already exists");
                 Chapter chapter = new Chapter(book, id, filename);
                 chapter.setTitle(JsonUtil.getString(op, "title", ""));
+                chapter.setGroup(groupName(op, "group"));
                 book.addChapter(chapter);
                 changed.add(chapter);
                 break;
@@ -469,8 +496,27 @@ public final class BookEdits {
                 removeReferences(book, removed, changed);
                 break;
             }
+            case RENAME_GROUP: {
+                String from = groupName(op, "from");
+                String to = groupName(op, "to");
+                if (from.isEmpty() || to.isEmpty()) throw new IllegalArgumentException("Missing group name");
+                for (Chapter c : book.getChapters()) {
+                    if (to.equals(c.getGroup())) throw new IllegalArgumentException("Group already exists");
+                    if (from.equals(c.getGroup())) changed.add(c);
+                }
+                if (changed.isEmpty()) throw new IllegalArgumentException("Unknown chapter group");
+                for (Chapter c : changed) c.setGroup(to);
+                break;
+            }
             case MOVE_CHAPTER: {
                 Chapter chapter = chapter(book, op);
+                if (op.has("group")) {
+                    String group = groupName(op, "group");
+                    if (!group.equals(chapter.getGroup())) {
+                        chapter.setGroup(group);
+                        changed.add(chapter);
+                    }
+                }
                 book.moveChapter(chapter, JsonUtil.getInt(op, "index", 0));
                 break;
             }

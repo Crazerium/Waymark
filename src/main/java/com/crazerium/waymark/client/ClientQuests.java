@@ -29,6 +29,7 @@ public final class ClientQuests {
 
     private static QuestBook book;
     private static TeamProgress progress;
+    private static UUID viewerId;
     private static boolean canEdit;
     private static String historyMessage;
     private static long historyMessageUntil;
@@ -86,7 +87,7 @@ public final class ClientQuests {
     }
 
     public static UUID playerId() {
-        return Minecraft.getMinecraft().thePlayer.getUniqueID();
+        return viewerId != null ? viewerId : Minecraft.getMinecraft().thePlayer.getUniqueID();
     }
 
     public static void setBook(QuestBook newBook) {
@@ -97,6 +98,8 @@ public final class ClientQuests {
     public static void setProgress(JsonObject json) {
         TeamProgress team = new TeamProgress(new UUID(0, 0));
         team.readJson(json);
+        String viewer = JsonUtil.getString(json, "viewer", null);
+        viewerId = viewer == null ? null : UUID.fromString(viewer);
         progress = team;
     }
 
@@ -135,6 +138,7 @@ public final class ClientQuests {
         book = null;
         historyMessage = null;
         progress = null;
+        viewerId = null;
         canEdit = false;
     }
 }

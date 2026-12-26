@@ -127,6 +127,8 @@ public final class EditHistory {
                 QuestLink link = BookEdits.link(chapter, op);
                 return BookEdits.moveLink(chapter, JsonUtil.getInt(op, "index", -1), link.getX(), link.getY());
             }
+            case BookEdits.RENAME_GROUP:
+                return BookEdits.renameGroup(JsonUtil.getString(op, "to", ""), JsonUtil.getString(op, "from", ""));
             case BookEdits.MOVE_CHAPTER: {
                 Chapter chapter = BookEdits.chapter(book, op);
                 return BookEdits.moveChapter(

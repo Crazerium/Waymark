@@ -24,6 +24,7 @@ public class Chapter extends QuestObject {
     private final List<MapDecoration> decorations = new ArrayList<>();
 
     private String title = "";
+    private String group = "";
     /** Client-only placeholder for an unopened server chapter. Never persisted by the editor. */
     private String lockedBy;
     private List<String> description = new ArrayList<>();
@@ -50,6 +51,15 @@ public class Chapter extends QuestObject {
 
     public void setTitle(String title) {
         this.title = title;
+    }
+
+    /** Chapters with the same nonempty label share a collapsible heading, independently of quest dependencies. */
+    public String getGroup() {
+        return group;
+    }
+
+    void setGroup(String value) {
+        group = value.trim();
     }
 
     public List<String> getDescription() {
@@ -151,6 +161,7 @@ public class Chapter extends QuestObject {
         JsonObject json = new JsonObject();
         json.addProperty("id", Ids.format(getId()));
         json.addProperty("title", title);
+        if (!group.isEmpty()) json.addProperty("group", group);
         if (!description.isEmpty()) json.add("description", JsonUtil.toArray(description));
         if (icon != null) json.add("icon", JsonUtil.writeStack(icon));
         return json;
@@ -179,6 +190,7 @@ public class Chapter extends QuestObject {
         Chapter chapter = new Chapter(book, book.claimId(json, "Chapter '" + filename + "'"), filename);
         book.addChapter(chapter);
         chapter.title = JsonUtil.getString(json, "title", "");
+        chapter.setGroup(JsonUtil.getString(json, "group", ""));
         chapter.lockedBy = JsonUtil.getString(json, "locked_by", null);
         chapter.description = JsonUtil.getStringList(json, "description");
         chapter.icon = JsonUtil.readStack(JsonUtil.getObject(json, "icon"));
