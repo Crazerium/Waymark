@@ -28,6 +28,7 @@ class ContextMenu {
         final String label;
         final String confirmLabel;
         final Runnable action;
+        int swatch;
         boolean armed;
 
         Item(ItemStack icon, String label, String confirmLabel, Runnable action) {
@@ -55,6 +56,12 @@ class ContextMenu {
         items.add(new Item(icon, label, null, action));
     }
 
+    void addSwatch(String label, int rgb, Runnable action) {
+        Item item = new Item(null, label, null, action);
+        item.swatch = 0xFF000000 | rgb;
+        items.add(item);
+    }
+
     void addDangerous(String label, String confirmLabel, Runnable action) {
         items.add(new Item(null, label, confirmLabel, action));
     }
@@ -67,7 +74,7 @@ class ContextMenu {
         boolean icons = false;
         w = 0;
         for (Item item : items) {
-            icons |= item.icon != null;
+            icons |= item.icon != null || item.swatch != 0;
             w = Math.max(w, font.getStringWidth(item.label));
             if (item.confirmLabel != null) w = Math.max(w, font.getStringWidth(item.confirmLabel));
         }
@@ -85,6 +92,7 @@ class ContextMenu {
             Item item = items.get(i);
             int iy = y + 2 + i * ITEM_H;
             if (GuiUtil.inside(mx, my, x, iy, w, ITEM_H)) GuiUtil.rect(x + 1, iy, w - 2, ITEM_H, 0x40FFFFFF);
+            if (item.swatch != 0) GuiUtil.frame(x + 5, iy + 2, 10, 10, item.swatch, 0xFF09121D);
             if (item.icon != null) {
                 GL11.glPushMatrix();
                 GL11.glTranslated(x + 4, iy + 1, 0);

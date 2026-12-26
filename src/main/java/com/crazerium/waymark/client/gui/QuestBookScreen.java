@@ -32,6 +32,7 @@ import com.crazerium.waymark.progress.TeamProgress;
 import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.Chapter;
 import com.crazerium.waymark.quest.ChapterImage;
+import com.crazerium.waymark.quest.MapDecoration;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.QuestLayout;
@@ -57,7 +58,7 @@ public class QuestBookScreen extends GuiScreen {
     private static final int LIST_COLLAPSED = 24;
     private static final int ROW = 20;
     /** Screen pixels per quest position unit at zoom 1. */
-    private static final int GRID = 28;
+    static final int GRID = 28;
     /** Node size in pixels for a size 1 quest at zoom 1. */
     private static final int NODE = 22;
     private static final double MIN_ZOOM = 0.25, MAX_ZOOM = 3;
@@ -83,6 +84,7 @@ public class QuestBookScreen extends GuiScreen {
         CONNECT,
         /** Ctrl+drag starting on empty space selects original quests inside the rectangle. */
         SELECT,
+        ART,
         /** Edit mode: dragging a chapter in the list to a new position. */
         CHAPTER
     }
@@ -91,6 +93,7 @@ public class QuestBookScreen extends GuiScreen {
     private Drag drag = Drag.NONE;
     private boolean dragMoved;
     private Node dragNode;
+    private final DecorationEditor art = new DecorationEditor(this);
     private final Set<Quest> selected = new LinkedHashSet<>();
     /** The first entry is the anchor placed at the paste position. References stay local to this book screen. */
     private final List<Quest> clipboard = new ArrayList<>();
@@ -212,6 +215,10 @@ public class QuestBookScreen extends GuiScreen {
         prompt = new TextPrompt(fontRendererObj, width, height, heading, value, onAccept);
     }
 
+    void openArtPrompt(String heading, String value, java.util.function.Consumer<String> onAccept) {
+        prompt = new TextPrompt(fontRendererObj, width, height, heading, value, MapDecoration.MAX_TEXT, onAccept);
+    }
+
     @Override
     public void updateScreen() {
         if (prompt != null) prompt.tick();
@@ -320,6 +327,8 @@ public class QuestBookScreen extends GuiScreen {
             double dy = dragOffset(dragNode.y, lastMouseY - dragStartY);
             node = new Node(node.quest, node.x + dx, node.y + dy, node.size, node.linkIndex);
         }
+        if (drag == Drag.ART && !node.link && art.carries(node.quest))
+            node = new Node(node.quest, node.x + art.dx(), node.y + art.dy(), node.size, -1);
         nodes.add(node);
     }
 
@@ -341,6 +350,7 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     private void cancelDrag() {
+        art.cancel();
         drag = Drag.NONE;
         dragNode = null;
         dragMoved = false;
@@ -350,10 +360,11 @@ public class QuestBookScreen extends GuiScreen {
     private void refreshSelection(QuestBook book) {
         if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
         cancelDrag();
-        if (menu instanceof AlignmentMenu) menu = null;
+        if (menu instanceof AlignmentMenu || menu instanceof DecorationEditor.StyleMenu) menu = null;
         if (book != cachedBook) {
             selected.clear();
             clipboard.clear();
+            art.clearCopy();
             return;
         }
         if (!selected.isEmpty()) {
@@ -405,6 +416,12 @@ public class QuestBookScreen extends GuiScreen {
             maxY = Math.max(maxY, n.y);
         }
         if (minX > maxX && chapter != null) {
+            for (MapDecoration item : chapter.getDecorations()) {
+                minX = Math.min(minX, Math.min(item.x, item.x + item.w));
+                maxX = Math.max(maxX, Math.max(item.x, item.x + item.w));
+                minY = Math.min(minY, Math.min(item.y, item.y + item.h));
+                maxY = Math.max(maxY, Math.max(item.y, item.y + item.h));
+            }
             for (ChapterImage layer : chapter.getBackgrounds()) {
                 minX = Math.min(minX, layer.x);
                 maxX = Math.max(maxX, layer.x);
@@ -438,6 +455,12 @@ public class QuestBookScreen extends GuiScreen {
 
     double mapScale() {
         return GRID * zoom;
+    }
+
+    boolean inView(double x, double y, double tx, double ty) {
+        return mapX(Math.max(x, tx)) >= canvasX - 20 && mapX(Math.min(x, tx)) <= canvasX + canvasW + 20
+            && mapY(Math.max(y, ty)) >= canvasY - 20
+            && mapY(Math.min(y, ty)) <= canvasY + canvasH + 20;
     }
 
     void panBy(int dx, int dy) {
@@ -487,11 +510,13 @@ public class QuestBookScreen extends GuiScreen {
             cancelDrag();
             selected.clear();
             clipboard.clear();
+            art.clearCopy();
             menu = null;
         }
 
         // While the quest window or a menu is open the map behind it must not react to the mouse.
         if (menu instanceof AlignmentMenu) ((AlignmentMenu) menu).previewAt(mx, my);
+        if (menu instanceof DecorationEditor.StyleMenu) ((DecorationEditor.StyleMenu) menu).previewAt(mx, my);
         boolean blocked = questView != null || menu != null || prompt != null;
         int hx = blocked ? -1 : mx;
         int hy = blocked ? -1 : my;
@@ -627,7 +652,7 @@ public class QuestBookScreen extends GuiScreen {
             if (drag == Drag.NONE && GuiUtil.inside(mx, my, textX, MARGIN, width - MARGIN - textX, 14)) {
                 List<String> lines = new ArrayList<>();
                 int wrap = Math.min(290, width - 32);
-                for (String key : new String[] { "select", "batch", "background", "move", "connect", "copy",
+                for (String key : new String[] { "select", "batch", "art", "background", "move", "connect", "copy",
                     "history" }) {
                     for (Object line : fontRendererObj
                         .listFormattedStringToWidth(I18n.format("waymark.edit.help." + key), wrap))
@@ -827,6 +852,9 @@ public class QuestBookScreen extends GuiScreen {
         // Lines join whatever is on this map, so links pull in connections to other chapters' quests.
         Node hoveredNode = nodeAt(nodes, mx, my);
         Quest hovered = hoveredNode != null ? hoveredNode.quest : null;
+        boolean hoverArt = hovered == null && drag == Drag.NONE
+            && GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH);
+        art.draw(chapter, hoverArt ? mx : -1, my, menu);
         MapArt.begin();
         for (Node n : nodes) {
             for (Quest dep : n.quest.getDependencies()) {
@@ -1011,6 +1039,7 @@ public class QuestBookScreen extends GuiScreen {
             editMode = !editMode;
             selected.clear();
             clipboard.clear();
+            art.clearCopy();
             playClick();
             return;
         }
@@ -1040,13 +1069,21 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (chapter == null || !GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH)) return;
         Node node = nodeAt(nodes(), mx, my);
+        DecorationView decoration = isEditing() && (node == null || button == 1 && isAltKeyDown())
+            ? art.hit(chapter, mx, my)
+            : null;
         if (button == 1 && editMode) {
-            openEditMenu(node, mx, my);
+            if (decoration != null) art.editMenu(chapter, decoration.item, mx, my);
+            else openEditMenu(node, mx, my);
             return;
         }
         if (button != 0) return;
         if (isEditing() && isCtrlKeyDown()) drag = node == null ? Drag.SELECT : Drag.CONNECT;
-        else if (isEditing() && node != null) {
+        else if (decoration != null) {
+            selected.clear();
+            drag = Drag.ART;
+            art.start(decoration, mx, my, isAltKeyDown());
+        } else if (isEditing() && node != null) {
             if (!isSelected(node)) selected.clear();
             drag = Drag.MOVE;
         } else drag = Drag.PAN;
@@ -1066,6 +1103,7 @@ public class QuestBookScreen extends GuiScreen {
         lastMouseX = mx;
         lastMouseY = my;
         if (Math.abs(mx - dragStartX) + Math.abs(my - dragStartY) > 3) dragMoved = true;
+        if (drag == Drag.ART && dragMoved) art.drag(mx - dragStartX, my - dragStartY, isShiftKeyDown());
     }
 
     @Override
@@ -1083,6 +1121,12 @@ public class QuestBookScreen extends GuiScreen {
         dragNode = null;
         List<Chapter> chapters = book.getChapters();
 
+        if (finished == Drag.ART) {
+            boolean commit = dragMoved && GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH);
+            if (commit) art.drag(mx - dragStartX, my - dragStartY, isShiftKeyDown());
+            art.finish(chapter, commit);
+            return;
+        }
         if (finished == Drag.SELECT) {
             selected.clear();
             if (dragMoved) for (Node node : nodes()) {
@@ -1211,6 +1255,10 @@ public class QuestBookScreen extends GuiScreen {
         });
     }
 
+    void openMapMenu(int mx, int my) {
+        if (isEditing() && chapter != null) openEditMenu(null, mx, my);
+    }
+
     private void openEditMenu(Node node, int mx, int my) {
         menu = new ContextMenu(mx, my);
         if (node == null) {
@@ -1224,6 +1272,17 @@ public class QuestBookScreen extends GuiScreen {
                 data.add("tasks", tasks);
                 ClientQuests.sendEdit(BookEdits.createQuest(target, x, y, data));
             });
+            menu.add("§b" + I18n.format("waymark.art.menu"), () -> art.createMenu(target, mx, my, imageX, imageY));
+            List<MapDecoration> items = target.getDecorations();
+            for (int i = items.size() - 1; i >= 0; i--) {
+                MapDecoration d = items.get(i);
+                if (d.contains(imageX, imageY)) {
+                    menu.add(I18n.format("waymark.art.edit_group"), () -> art.editMenu(target, d, mx, my));
+                    break;
+                }
+            }
+            if (!selected.isEmpty()) menu.add(I18n.format("waymark.art.frame"), this::frameSelection);
+            if (art.hasCopy()) menu.add(I18n.format("waymark.art.paste"), () -> art.paste(target, imageX, imageY));
             menu.add("§b" + I18n.format("waymark.background.insert"), () -> {
                 BackgroundScreen screen = editBackground(target);
                 if (screen != null) screen.pickAt(imageX, imageY);
@@ -1248,6 +1307,7 @@ public class QuestBookScreen extends GuiScreen {
         } else {
             Quest quest = node.quest;
             int count = selected.contains(quest) ? selected.size() : 1;
+            if (selected.contains(quest)) menu.add(I18n.format("waymark.art.frame"), this::frameSelection);
             if (count > 1) {
                 menu.add(I18n.format("waymark.batch.menu", count), this::editSelection);
                 menu.add(I18n.format("waymark.align.menu", count), this::alignSelection);
@@ -1274,6 +1334,19 @@ public class QuestBookScreen extends GuiScreen {
 
     private void editSelection() {
         if (canEditSelection()) mc.displayGuiScreen(new QuestBatchScreen(this, selected));
+    }
+
+    private void frameSelection() {
+        if (canEditSelection()) art.frame(chapter, selected);
+    }
+
+    void selectInside(MapDecoration group) {
+        if (!isEditing() || chapter == null
+            || !chapter.getDecorations()
+                .contains(group))
+            return;
+        selected.clear();
+        for (Quest q : chapter.getQuests()) if (group.contains(q)) selected.add(q);
     }
 
     private void confirmDeleteSelection() {
@@ -1313,7 +1386,12 @@ public class QuestBookScreen extends GuiScreen {
         }
     }
 
+    void clearQuestCopy() {
+        clipboard.clear();
+    }
+
     private void copy(Quest anchor) {
+        art.clearCopy();
         clipboard.clear();
         clipboard.add(anchor);
         if (selected.contains(anchor)) for (Quest q : selected) if (q != anchor) clipboard.add(q);
@@ -1342,6 +1420,10 @@ public class QuestBookScreen extends GuiScreen {
             return true;
         }
         if (!isCtrlKeyDown()) return false;
+        if (key == Keyboard.KEY_G && !selected.isEmpty()) {
+            if (!Keyboard.isRepeatEvent()) frameSelection();
+            return true;
+        }
         if (key == Keyboard.KEY_B) {
             if (!Keyboard.isRepeatEvent()) editBackground(chapter);
             return true;
@@ -1369,10 +1451,16 @@ public class QuestBookScreen extends GuiScreen {
                     : selected.iterator()
                         .next());
             else if (hovered != null && !hovered.link) copy(hovered.quest);
+            else if (onMap && hovered == null) {
+                DecorationView decoration = art.hit(chapter, mx, my);
+                if (decoration != null) art.copy(decoration.item);
+            }
             return true;
         }
         if (key == Keyboard.KEY_V && onMap) {
-            paste(snap(worldX(mx)), snap(worldY(my)));
+            if (art.hasCopy()) {
+                if (!Keyboard.isRepeatEvent()) art.paste(chapter, worldX(mx), worldY(my));
+            } else paste(snap(worldX(mx)), snap(worldY(my)));
             return true;
         }
         return false;

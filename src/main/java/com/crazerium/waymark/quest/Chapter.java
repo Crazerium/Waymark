@@ -21,6 +21,7 @@ public class Chapter extends QuestObject {
     private final List<Quest> quests = new ArrayList<>();
     private final List<QuestLink> links = new ArrayList<>();
     private List<ChapterImage> backgrounds = Collections.emptyList();
+    private final List<MapDecoration> decorations = new ArrayList<>();
 
     private String title = "";
     private List<String> description = new ArrayList<>();
@@ -76,6 +77,15 @@ public class Chapter extends QuestObject {
 
     void setBackgrounds(List<ChapterImage> layers) {
         backgrounds = Collections.unmodifiableList(new ArrayList<>(layers));
+    }
+
+    public List<MapDecoration> getDecorations() {
+        return Collections.unmodifiableList(decorations);
+    }
+
+    void changeDecoration(int index, boolean replace, MapDecoration next) {
+        if (replace) decorations.remove(index);
+        if (next != null) decorations.add(index, next);
     }
 
     /** Quests from other chapters shown on this chapter's map. */
@@ -143,6 +153,11 @@ public class Chapter extends QuestObject {
     public JsonObject toJson() {
         JsonObject json = properties();
         if (!backgrounds.isEmpty()) json.add("backgrounds", ChapterImage.write(backgrounds));
+        if (!decorations.isEmpty()) {
+            JsonArray art = new JsonArray();
+            for (MapDecoration item : decorations) art.add(item.toJson());
+            json.add("decorations", art);
+        }
         JsonArray array = new JsonArray();
         for (Quest quest : quests) array.add(quest.toJson());
         json.add("quests", array);
@@ -161,6 +176,14 @@ public class Chapter extends QuestObject {
         chapter.description = JsonUtil.getStringList(json, "description");
         chapter.icon = JsonUtil.readStack(JsonUtil.getObject(json, "icon"));
         chapter.setBackgrounds(ChapterImage.read(JsonUtil.getArray(json, "backgrounds"), false));
+        for (JsonElement element : JsonUtil.getArray(json, "decorations")) {
+            if (!element.isJsonObject()) continue;
+            try {
+                chapter.decorations.add(MapDecoration.read(element.getAsJsonObject()));
+            } catch (IllegalArgumentException ignored) {
+                // Skip a bad decoration in a hand-edited file without losing the chapter's quests.
+            }
+        }
         for (JsonElement e : JsonUtil.getArray(json, "quests")) {
             if (!e.isJsonObject()) continue;
             JsonObject questJson = e.getAsJsonObject();

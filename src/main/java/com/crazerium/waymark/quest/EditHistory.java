@@ -134,6 +134,22 @@ public final class EditHistory {
                     book.getChapters()
                         .indexOf(chapter));
             }
+            case BookEdits.DECORATION: {
+                Chapter chapter = BookEdits.chapter(book, op);
+                int index = MapDecoration.integer(op, "index");
+                MapDecoration before = op.has("before") ? MapDecoration.read(JsonUtil.getObject(op, "before")) : null;
+                MapDecoration after = op.has("after") ? MapDecoration.read(JsonUtil.getObject(op, "after")) : null;
+                JsonObject inverse = BookEdits.decoration(chapter, index, after, before, false);
+                if (before == null || !JsonUtil.getBoolean(op, "carry", false)) return inverse;
+                // The destination may contain unrelated quests. Restore exactly the original members.
+                JsonObject positions = BookEdits.op(POSITIONS);
+                JsonArray moves = new JsonArray();
+                moves.add(inverse);
+                for (Quest q : chapter.getQuests())
+                    if (before.contains(q)) moves.add(BookEdits.moveQuest(q, q.getX(), q.getY()));
+                positions.add("moves", moves);
+                return positions;
+            }
             case BookEdits.SET_BACKGROUNDS: {
                 Chapter chapter = BookEdits.chapter(book, op);
                 return BookEdits.backgrounds(chapter, chapter.getBackgrounds());

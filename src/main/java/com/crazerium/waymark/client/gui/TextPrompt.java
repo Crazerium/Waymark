@@ -21,13 +21,18 @@ class TextPrompt {
     private int x, y, w;
 
     TextPrompt(FontRenderer font, int screenW, int screenH, String heading, String value, Consumer<String> onAccept) {
+        this(font, screenW, screenH, heading, value, 2000, onAccept);
+    }
+
+    TextPrompt(FontRenderer font, int screenW, int screenH, String heading, String value, int limit,
+        Consumer<String> onAccept) {
         this.heading = heading;
         this.onAccept = onAccept;
         w = Math.min(320, screenW - 20);
         x = (screenW - w) / 2;
         y = screenH / 2 - 24;
         field = new GuiTextField(font, x + 8, y + 20, w - 16, 14);
-        field.setMaxStringLength(2000);
+        field.setMaxStringLength(limit);
         field.setText(value);
         field.setFocused(true);
     }

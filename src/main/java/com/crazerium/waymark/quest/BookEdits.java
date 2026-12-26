@@ -47,6 +47,7 @@ public final class BookEdits {
     public static final String CREATE_CHAPTER = "create_chapter";
     public static final String UPDATE_CHAPTER = "update_chapter";
     public static final String SET_BACKGROUNDS = "set_backgrounds";
+    public static final String DECORATION = "decoration";
     public static final String DELETE_CHAPTER = "delete_chapter";
     public static final String MOVE_CHAPTER = "move_chapter";
 
@@ -86,6 +87,18 @@ public final class BookEdits {
         JsonObject op = op(SET_BACKGROUNDS);
         op.addProperty("chapter", Ids.format(chapter.getId()));
         op.add("backgrounds", ChapterImage.write(layers));
+        return op;
+    }
+
+    /** One object per edit, independent of how much other artwork the chapter contains. */
+    public static JsonObject decoration(Chapter chapter, int index, MapDecoration before, MapDecoration after,
+        boolean carry) {
+        JsonObject op = op(DECORATION);
+        op.addProperty("chapter", Ids.format(chapter.getId()));
+        op.addProperty("index", index);
+        if (before != null) op.add("before", before.toJson());
+        if (after != null) op.add("after", after.toJson());
+        if (carry) op.addProperty("carry", true);
         return op;
     }
 
@@ -382,6 +395,12 @@ public final class BookEdits {
                 changed.add(chapter);
                 break;
             }
+            case DECORATION: {
+                Chapter chapter = chapter(book, op);
+                changeDecoration(chapter, op);
+                changed.add(chapter);
+                break;
+            }
             case SET_BACKGROUNDS: {
                 Chapter chapter = chapter(book, op);
                 JsonElement layers = op.get("backgrounds");
@@ -437,6 +456,34 @@ public final class BookEdits {
                 if (q.removeDependencies(removed)) changed.add(chapter);
             }
         }
+    }
+
+    /** Check the original object and every destination before moving any part of a group. */
+    private static void changeDecoration(Chapter chapter, JsonObject op) {
+        int index = MapDecoration.integer(op, "index");
+        List<MapDecoration> items = chapter.getDecorations();
+        MapDecoration before = op.has("before") ? MapDecoration.read(JsonUtil.getObject(op, "before")) : null;
+        MapDecoration after = op.has("after") ? MapDecoration.read(JsonUtil.getObject(op, "after")) : null;
+        if (index < 0 || index > items.size()
+            || before == null && after == null
+            || before != null && (index == items.size() || !items.get(index)
+                .toJson()
+                .equals(before.toJson())))
+            throw new IllegalArgumentException("Invalid or outdated map decoration");
+        if (JsonUtil.getBoolean(op, "carry", false)) {
+            if (before == null || after == null
+                || before.kind != MapDecoration.Kind.GROUP
+                || after.kind != before.kind
+                || before.w != after.w
+                || before.h != after.h) throw new IllegalArgumentException("Only a group translation can move quests");
+            double dx = after.x - before.x, dy = after.y - before.y;
+            for (Quest q : chapter.getQuests()) if (before.contains(q)) {
+                validateCoord(q.getX() + dx, "x");
+                validateCoord(q.getY() + dy, "y");
+            }
+            for (Quest q : chapter.getQuests()) if (before.contains(q)) q.setPosition(q.getX() + dx, q.getY() + dy);
+        }
+        chapter.changeDecoration(index, before != null, after);
     }
 
     /** True if {@code quest} depends on {@code target}, directly or through other quests. */

@@ -94,6 +94,26 @@ final class MapArt {
         }
     }
 
+    static void separator(double x, double y, double tx, double ty, double thickness, int argb, boolean arrow) {
+        double length = Math.hypot(tx - x, ty - y);
+        if (length < 1) return;
+        double ux = (tx - x) / length, uy = (ty - y) / length;
+        double r = Math.max(0.5, thickness / 2);
+        double head = arrow ? Math.min(length * 0.6, Math.max(5, r * 5)) : 0;
+        double bx = tx - head * ux, by = ty - head * uy;
+        begin();
+        stroke(x, y, bx, by, ux, uy, r, argb);
+        if (arrow) {
+            double wing = Math.max(head * 0.62, r * 1.6);
+            Tessellator t = Tessellator.instance;
+            t.addVertex(bx - uy * wing, by + ux * wing, 0);
+            t.addVertex(tx, ty, 0);
+            t.addVertex(tx, ty, 0);
+            t.addVertex(bx + uy * wing, by - ux * wing, 0);
+        }
+        end();
+    }
+
     private static void stroke(double x, double y, double tx, double ty, double ux, double uy, double r, int argb) {
         Tessellator t = Tessellator.instance;
         color(argb);
