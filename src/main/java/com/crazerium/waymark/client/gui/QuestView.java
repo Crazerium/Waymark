@@ -15,6 +15,7 @@ import org.lwjgl.opengl.GL11;
 
 import com.crazerium.waymark.client.ClientQuests;
 import com.crazerium.waymark.client.QuestState;
+import com.crazerium.waymark.client.QuestTracker;
 import com.crazerium.waymark.progress.TeamProgress;
 import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.LogicMode;
@@ -101,9 +102,31 @@ class QuestView {
         GuiUtil.rect(x + 1, y + 1, w - 2, 20, 0xFF20344A);
         GuiUtil.rect(x + 1, y + 1, 2, 20, accent);
         GuiUtil.item(quest.getIcon(), x + 5, y + 3);
-        String title = GuiUtil.trim(font, GuiUtil.colorCodes(quest.getDisplayTitle()), w - 50);
+        boolean trackable = !editing && QuestTracker.eligible(quest);
+        String title = GuiUtil.trim(font, GuiUtil.colorCodes(quest.getDisplayTitle()), w - (trackable ? 70 : 50));
         font.drawStringWithShadow(title, x + (w - font.getStringWidth(title)) / 2, y + 7, 0xFFFFFF);
         int closeX = x + w - 16;
+        if (trackable) {
+            int sx = closeX - 17, sy = y + 3;
+            boolean hover = GuiUtil.button(font, sx, sy, 14, 14, "", mx, my);
+            MapArt.begin();
+            MapArt.star(sx + 7, sy + 7, QuestTracker.pinned(quest));
+            MapArt.end();
+            if (hover && choosing == null) {
+                List<String> info = new ArrayList<>();
+                info.add(screen.trackingHint(quest));
+                info.add("§7" + I18n.format("waymark.hud.settings"));
+                screen.showTooltip(info, mx, my);
+            }
+            areas.add(
+                new Area(
+                    sx,
+                    sy,
+                    14,
+                    14,
+                    () -> screen.toggleTracking(quest, sx, sy),
+                    () -> screen.openTrackingMenu(sx, sy + 15)));
+        }
         GuiUtil.button(font, closeX, y + 4, 12, 12, "§cx", mx, my);
         areas.add(new Area(closeX, y + 4, 12, 12, screen::closeQuest, null));
         GuiUtil.rect(x + 1, y + 21, w - 2, 1, 0xFF404860);

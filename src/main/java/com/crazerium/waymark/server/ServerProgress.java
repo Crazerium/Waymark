@@ -10,23 +10,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.ChatComponentTranslation;
 import net.minecraft.util.ChatStyle;
 import net.minecraft.util.EnumChatFormatting;
 import net.minecraftforge.fluids.Fluid;
-import net.minecraftforge.oredict.OreDictionary;
 
 import com.crazerium.waymark.compat.AppEng;
 import com.crazerium.waymark.io.ProgressStorage;
 import com.crazerium.waymark.network.MessageBlob;
 import com.crazerium.waymark.network.MessageCanEdit;
+import com.crazerium.waymark.network.MessageHudStock;
 import com.crazerium.waymark.network.MessageQuestCompleted;
 import com.crazerium.waymark.network.MessageQuestReset;
 import com.crazerium.waymark.network.MessageRewardClaimed;
@@ -41,7 +41,6 @@ import com.crazerium.waymark.quest.Task;
 import com.crazerium.waymark.quest.reward.ChoiceReward;
 import com.crazerium.waymark.quest.task.CraftTask;
 import com.crazerium.waymark.quest.task.FluidTask;
-import com.crazerium.waymark.quest.task.ItemFilter;
 import com.crazerium.waymark.quest.task.ItemTask;
 import com.crazerium.waymark.quest.task.KillTask;
 
@@ -55,8 +54,8 @@ public final class ServerProgress {
     /** Auto-detected tasks other than "have items", which are indexed below instead. */
     private static final List<Task> autoDetectedTasks = new ArrayList<>();
     /** "Have items" tasks by the item they want, and by ore dictionary id, so only plausible ones are checked. */
-    private static final Map<Item, List<ItemTask>> heldByItem = new HashMap<>();
-    private static final Map<Integer, List<ItemTask>> heldByOre = new HashMap<>();
+    private static final ItemTaskIndex heldItems = new ItemTaskIndex();
+    private static final Map<UUID, long[]> watched = new ConcurrentHashMap<>();
     /** Quest id to the quests that depend on it. */
     private static final Map<Long, List<Quest>> dependents = new HashMap<>();
     private static final List<CraftTask> craftTasks = new ArrayList<>();
@@ -80,15 +79,23 @@ public final class ServerProgress {
         teams.clear();
         autoDetectedTasks.clear();
         lastTeam.clear();
+        watched.clear();
+        networkCounts.clear();
+        networkFluids.clear();
+        networkCheckedAt.clear();
+    }
+
+    public static void watch(UUID player, long[] quests) {
+        if (quests.length == 0) watched.remove(player);
+        else watched.put(player, quests);
     }
 
     public static void onBookLoaded(QuestBook book) {
         autoDetectedTasks.clear();
-        heldByItem.clear();
+        heldItems.clear();
         networkCounts.clear();
         networkFluids.clear();
         networkCheckedAt.clear();
-        heldByOre.clear();
         dependents.clear();
         craftTasks.clear();
         repeatableQuests.clear();
@@ -98,7 +105,7 @@ public final class ServerProgress {
             for (Quest dep : quest.getDependencies()) dependents.computeIfAbsent(dep.getId(), k -> new ArrayList<>())
                 .add(quest);
             for (Task task : quest.getTasks()) {
-                if (task instanceof ItemTask && task.isAutoDetected()) indexHeldItemTask((ItemTask) task);
+                if (task instanceof ItemTask && task.isAutoDetected()) heldItems.add((ItemTask) task);
                 else if (task.isAutoDetected()) autoDetectedTasks.add(task);
                 if (task instanceof CraftTask) craftTasks.add((CraftTask) task);
                 if (task instanceof KillTask) killTasks.add((KillTask) task);
@@ -213,37 +220,6 @@ public final class ServerProgress {
         }
     }
 
-    private static void indexHeldItemTask(ItemTask task) {
-        ItemFilter filter = task.getFilter();
-        if (!filter.getOreDict()
-            .isEmpty()) {
-            heldByOre.computeIfAbsent(OreDictionary.getOreID(filter.getOreDict()), k -> new ArrayList<>())
-                .add(task);
-            return;
-        }
-        for (ItemStack stack : filter.getItems()) heldByItem.computeIfAbsent(stack.getItem(), k -> new ArrayList<>())
-            .add(task);
-    }
-
-    /**
-     * Counts the player's items for "have items" tasks. Instead of testing every such task against every slot, each
-     * stack only looks up the tasks that want its item or one of its ore names.
-     */
-    /** Adds {@code size} of this stack to every "have items" task that wants it. */
-    private static void count(Map<ItemTask, Long> found, Set<ItemTask> candidates, ItemStack stack, long size) {
-        candidates.clear();
-        List<ItemTask> byItem = heldByItem.get(stack.getItem());
-        if (byItem != null) candidates.addAll(byItem);
-        if (!heldByOre.isEmpty()) for (int ore : OreDictionary.getOreIDs(stack)) {
-            List<ItemTask> byOre = heldByOre.get(ore);
-            if (byOre != null) candidates.addAll(byOre);
-        }
-        for (ItemTask task : candidates) {
-            if (task.getFilter()
-                .matches(stack)) found.merge(task, size, Long::sum);
-        }
-    }
-
     /** How often a team's ME network is read; big networks are slow to walk. */
     private static final long NETWORK_INTERVAL_MS = 5000;
     private static final Map<UUID, Map<ItemTask, Long>> networkCounts = new HashMap<>();
@@ -264,18 +240,36 @@ public final class ServerProgress {
         networkCheckedAt.put(team.getId(), now);
         Map<ItemTask, Long> counts = new HashMap<>();
         Map<Fluid, Long> fluids = new HashMap<>();
+        HudStock hud = watched.isEmpty() ? null : new HudStock();
+        Map<EntityPlayerMP, List<Task>> viewers = new HashMap<>();
+        if (hud != null) for (EntityPlayerMP member : onlinePlayers()) {
+            long[] pins = watched.get(member.getUniqueID());
+            if (pins == null || !teamIdOf(member.getUniqueID()).equals(team.getId())) continue;
+            List<Task> tasks = hud.include(ServerQuests.get(), team, pins);
+            if (!tasks.isEmpty()) viewers.put(member, tasks);
+        }
+        boolean itemsReady = false, fluidsReady = false;
         if (meLinkUsable(team, link)) {
             Set<ItemTask> candidates = new HashSet<>();
-            AppEng.forEachStored(link, (stack, size) -> count(counts, candidates, stack, size));
-            AppEng.forEachFluid(link, (fluid, amount) -> fluids.merge(fluid, amount, Long::sum));
+            itemsReady = AppEng.forEachStored(link, (stack, size) -> {
+                heldItems.count(counts, candidates, stack, size);
+                if (hud != null) hud.count(stack, size);
+            });
+            fluidsReady = AppEng.forEachFluid(link, (fluid, amount) -> fluids.merge(fluid, amount, Long::sum));
         }
         networkCounts.put(team.getId(), counts);
         networkFluids.put(team.getId(), fluids);
+        for (Map.Entry<EntityPlayerMP, List<Task>> viewer : viewers.entrySet()) {
+            Map<Long, Long> values = hud
+                .snapshot(viewer.getValue(), itemsReady ? counts : null, fluidsReady ? fluids : null);
+            WaymarkNetwork.CHANNEL.sendTo(new MessageHudStock(values), viewer.getKey());
+        }
         return counts;
     }
 
     /** mB of each fluid in the team's bound network, refreshed together with the item counts. */
     private static Map<Fluid, Long> networkFluids(TeamProgress team) {
+        if (!team.hasMeLink() || !AppEng.available()) return Collections.emptyMap();
         networkCounts(team);
         return networkFluids.getOrDefault(team.getId(), Collections.emptyMap());
     }
@@ -313,6 +307,8 @@ public final class ServerProgress {
         if (team.getMeLink() == null) return;
         team.setMeLink(null);
         networkCounts.remove(team.getId());
+        networkFluids.remove(team.getId());
+        networkCheckedAt.remove(team.getId());
         tell(player, "waymark.me.unbound", EnumChatFormatting.YELLOW);
         for (EntityPlayerMP member : onlineMembers(team)) sendProgress(member, team);
     }
@@ -327,7 +323,7 @@ public final class ServerProgress {
         Map<ItemTask, Long> found = new HashMap<>();
         Set<ItemTask> candidates = new HashSet<>();
         for (ItemStack stack : player.inventory.mainInventory) {
-            if (stack != null && stack.getItem() != null) count(found, candidates, stack, stack.stackSize);
+            if (stack != null && stack.getItem() != null) heldItems.count(found, candidates, stack, stack.stackSize);
         }
         // Items in the team's bound ME network count as well.
         for (Map.Entry<ItemTask, Long> e : networkCounts(team).entrySet())

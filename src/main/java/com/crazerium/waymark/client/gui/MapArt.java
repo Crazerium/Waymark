@@ -195,6 +195,12 @@ final class MapArt {
         fill(shape, cx, cy, half, argb, argb);
     }
 
+    static void star(int cx, int cy, boolean pinned) {
+        fill(QuestShape.STAR, cx, cy, 6, 0xFF091420);
+        fill(QuestShape.STAR, cx, cy, 5, pinned ? 0xFFFFCE53 : 0xFFBDD3E5);
+        if (!pinned) fill(QuestShape.STAR, cx, cy, 3, 0xFF20344A);
+    }
+
     static void symbol(QuestShape shape, int cx, int cy) {
         begin();
         fill(shape, cx, cy, 6, 0xFF98DFF4);

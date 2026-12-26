@@ -35,5 +35,7 @@ public final class WaymarkNetwork {
             MessageImageUpload.Result.class,
             id++,
             Side.CLIENT);
+        CHANNEL.registerMessage(MessageTrackedQuests.Handler.class, MessageTrackedQuests.class, id++, Side.SERVER);
+        CHANNEL.registerMessage(MessageHudStock.Handler.class, MessageHudStock.class, id++, Side.CLIENT);
     }
 }

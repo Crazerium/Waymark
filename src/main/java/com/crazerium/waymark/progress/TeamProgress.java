@@ -180,6 +180,10 @@ public class TeamProgress {
         return version;
     }
 
+    public boolean hasMeLink() {
+        return meLink != null;
+    }
+
     /** {dimension, x, y, z} of the device the team bound its ME network with, or null. */
     public int[] getMeLink() {
         return meLink == null ? null : meLink.clone();

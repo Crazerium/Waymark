@@ -49,7 +49,7 @@ final class QuestSearch {
     }
 
     // Modded names can depend on missing NBT or a removed item. Keep the rest of the book searchable.
-    private static String name(Supplier<String> provider) {
+    static String name(Supplier<String> provider) {
         try {
             String value = provider.get();
             return value == null ? "" : value;

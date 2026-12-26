@@ -131,6 +131,7 @@ public final class ClientQuests {
     }
 
     public static void clear() {
+        QuestTracker.clear();
         book = null;
         historyMessage = null;
         progress = null;

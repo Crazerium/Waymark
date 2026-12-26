@@ -73,9 +73,12 @@ public class FluidTask extends Task {
 
     @Override
     public String getTitle() {
+        return StatCollector.translateToLocalFormatted("waymark.task.fluid", amount, getFluidName());
+    }
+
+    public String getFluidName() {
         Fluid f = getFluid();
-        String name = f != null ? f.getLocalizedName(new FluidStack(f, 1)) : fluid;
-        return StatCollector.translateToLocalFormatted("waymark.task.fluid", amount, name);
+        return f != null ? f.getLocalizedName(new FluidStack(f, 1)) : fluid;
     }
 
     @Override

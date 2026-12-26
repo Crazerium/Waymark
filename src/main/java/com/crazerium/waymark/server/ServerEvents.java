@@ -18,6 +18,11 @@ public class ServerEvents {
     }
 
     @SubscribeEvent
+    public void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.player instanceof EntityPlayerMP) ServerProgress.watch(event.player.getUniqueID(), new long[0]);
+    }
+
+    @SubscribeEvent
     public void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof EntityPlayerMP)) return;
         if (event.player.ticksExisted % DETECT_INTERVAL == 0) ServerProgress.detect((EntityPlayerMP) event.player);

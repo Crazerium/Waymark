@@ -23,11 +23,14 @@ import org.lwjgl.opengl.GL11;
 import com.crazerium.waymark.client.ClientEvents;
 import com.crazerium.waymark.client.ClientQuests;
 import com.crazerium.waymark.client.ClientSettings;
+import com.crazerium.waymark.client.ClientSettings.HudOption;
 import com.crazerium.waymark.client.QuestState;
 import com.crazerium.waymark.client.QuestTemplates;
+import com.crazerium.waymark.client.QuestTracker;
 import com.crazerium.waymark.client.compat.Recipes;
 import com.crazerium.waymark.compat.AppEng;
 import com.crazerium.waymark.network.MessageMeUnbind;
+import com.crazerium.waymark.network.MessageTrackedQuests;
 import com.crazerium.waymark.network.WaymarkNetwork;
 import com.crazerium.waymark.progress.TeamProgress;
 import com.crazerium.waymark.quest.BookEdits;
@@ -139,6 +142,7 @@ public class QuestBookScreen extends GuiScreen {
     /** Current width of the chapter list; it animates between folded and open when not pinned. */
     private int listW = LIST_COLLAPSED;
     private int pinX, searchX, backgroundX = -1;
+    private int trackingX = -1;
 
     @Override
     public void initGui() {
@@ -218,6 +222,45 @@ public class QuestBookScreen extends GuiScreen {
         highlightUntil = System.currentTimeMillis() + 2500;
         if (details) openQuest(quest);
         playClick();
+    }
+
+    String trackingHint(Quest quest) {
+        if (QuestTracker.pinned(quest)) return "§6" + I18n.format("waymark.hud.unpin");
+        if (QuestTracker.full()) return "§c" + I18n.format("waymark.hud.full", MessageTrackedQuests.LIMIT);
+        return "§b" + I18n.format("waymark.hud.pin");
+    }
+
+    void toggleTracking(Quest quest, int x, int y) {
+        if (!QuestTracker.eligible(quest)) return;
+        if (QuestTracker.full() && !QuestTracker.pinned(quest)) openTrackingMenu(x, y);
+        else QuestTracker.toggle(quest);
+    }
+
+    void openTrackingMenu(int x, int y) {
+        menu = new ContextMenu(x, y);
+        for (Quest q : QuestTracker.quests()) {
+            String title = GuiUtil
+                .trim(fontRendererObj, GuiUtil.colorCodes(QuestSearch.title(q)), Math.min(196, width - 40));
+            menu.add(q.getIcon(), title, () -> {
+                Quest current = ClientQuests.getBook()
+                    .getQuest(q.getId());
+                if (QuestTracker.eligible(current)) locateQuest(current, true);
+            });
+        }
+        hudOption(HudOption.VISIBLE, "waymark.hud.hide", "waymark.hud.show");
+        hudOption(HudOption.COMPACT, "waymark.hud.expand", "waymark.hud.compact");
+        hudOption(HudOption.RIGHT, "waymark.hud.left", "waymark.hud.right");
+        hudOption(HudOption.TRANSLUCENT, "waymark.hud.dark", "waymark.hud.light");
+        if (!QuestTracker.quests()
+            .isEmpty())
+            menu.addDangerous(
+                I18n.format("waymark.hud.clear"),
+                I18n.format("waymark.hud.confirm"),
+                QuestTracker::unpinAll);
+    }
+
+    private void hudOption(HudOption option, String on, String off) {
+        menu.add("§b" + I18n.format(option.enabled() ? on : off), () -> QuestTracker.toggleOption(option));
     }
 
     static boolean isEditing() {
@@ -609,7 +652,7 @@ public class QuestBookScreen extends GuiScreen {
 
         if (questView != null) {
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
-            questView.draw(mx, my);
+            questView.draw(menu == null ? mx : -1, menu == null ? my : -1);
         }
         String historyMessage = ClientQuests.historyMessage();
         if (editMode && historyMessage != null && menu == null && prompt == null) {
@@ -670,6 +713,7 @@ public class QuestBookScreen extends GuiScreen {
     private void drawHeader(QuestBook book, int mx, int my) {
         int textX = Math.max(canvasX, searchX + 18);
         backgroundX = -1;
+        trackingX = -1;
         catalogX = -1;
         int right = width - MARGIN;
         editButtonW = 0;
@@ -689,6 +733,26 @@ public class QuestBookScreen extends GuiScreen {
             right = claimAllX - 4;
         }
         if (!editMode && chapter != null) {
+            if (searchX + 42 <= right) {
+                trackingX = searchX + 16;
+                textX = Math.max(textX, trackingX + 29);
+                boolean hover = GuiUtil.button(fontRendererObj, trackingX, MARGIN, 26, 14, "", mx, my);
+                int count = QuestTracker.quests()
+                    .size();
+                boolean visible = HudOption.VISIBLE.enabled();
+                MapArt.begin();
+                MapArt.star(trackingX + 8, MARGIN + 7, count > 0 && visible);
+                MapArt.end();
+                fontRendererObj
+                    .drawString(String.valueOf(count), trackingX + 16, MARGIN + 3, visible ? 0xFFDC82 : 0xAAAABB);
+                if (hover) {
+                    List<String> lines = new ArrayList<>();
+                    lines.add(I18n.format("waymark.hud.menu", count, MessageTrackedQuests.LIMIT));
+                    lines.add("§7" + I18n.format("waymark.hud.help"));
+                    if (!visible) lines.add("§6" + I18n.format("waymark.hud.hidden"));
+                    showTooltip(lines, mx, my);
+                }
+            }
             int[] done = chapterCompletion(chapter);
             if (done[1] > 0) {
                 String label = I18n.format("waymark.gui.chapter_completion", done[0], done[1], done[0] * 100 / done[1]);
@@ -1080,6 +1144,10 @@ public class QuestBookScreen extends GuiScreen {
                 n.state,
                 n.quest,
                 n.link);
+            if (!editMode && QuestTracker.pinned(n.quest)) {
+                int offset = Math.max(3, halfSize(n) - 2);
+                MapArt.star((int) Math.round(screenX(n)) - offset, (int) Math.round(screenY(n)) - offset, true);
+            }
         }
         MapArt.end();
         if (drag == Drag.CONNECT && dragMoved && dragNode != null) {
@@ -1128,6 +1196,8 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (hovered != null && drag == Drag.NONE) {
             List<String> lines = questTooltip(hovered);
+            if (!editMode && QuestTracker.eligible(hovered))
+                lines.add(I18n.format("waymark.hud.quick", trackingHint(hovered)));
             if (painting) {
                 int count = selected.contains(hovered) ? selected.size() : 1;
                 lines.add("§b" + I18n.format(hoveredNode.link ? "waymark.brush.link" : "waymark.brush.apply", count));
@@ -1201,6 +1271,11 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (questView != null) {
             questView.mouseClicked(mx, my, button);
+            return;
+        }
+        if (!editMode && trackingX >= 0 && GuiUtil.inside(mx, my, trackingX, MARGIN, 26, 14)) {
+            openTrackingMenu(trackingX, MARGIN + 15);
+            playClick();
             return;
         }
         if (button == 0 && catalogX >= 0 && GuiUtil.inside(mx, my, catalogX, MARGIN, CATALOG_BUTTON, 14)) {
@@ -1288,6 +1363,11 @@ public class QuestBookScreen extends GuiScreen {
         if (chapter == null || !GuiUtil.inside(mx, my, canvasX, canvasY, canvasW, canvasH)) return;
         List<Node> nodes = nodes();
         Node node = nodeAt(nodes, mx, my);
+        if (!editMode && button == 1 && node != null && QuestTracker.eligible(node.quest)) {
+            toggleTracking(node.quest, mx, my);
+            playClick();
+            return;
+        }
         if (brush != null && button == 1) {
             brush = null;
             return;
@@ -1970,6 +2050,14 @@ public class QuestBookScreen extends GuiScreen {
                 return;
             }
             if (itemPanel != null && itemPanel.keyTyped(c, key)) return;
+        }
+        if (!editMode && menu == null
+            && questView == null
+            && drag == Drag.NONE
+            && isCtrlKeyDown()
+            && key == Keyboard.KEY_T) {
+            if (!Keyboard.isRepeatEvent()) openTrackingMenu(searchX + 16, MARGIN + 15);
+            return;
         }
         if (menu == null && drag == Drag.NONE && isCtrlKeyDown() && key == Keyboard.KEY_F) {
             if (!Keyboard.isRepeatEvent()) openSearch();
