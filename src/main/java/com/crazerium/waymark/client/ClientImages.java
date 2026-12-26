@@ -2,9 +2,7 @@ package com.crazerium.waymark.client;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
-import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -17,7 +15,6 @@ import javax.imageio.ImageIO;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
-import net.minecraft.util.ResourceLocation;
 
 import com.crazerium.waymark.Waymark;
 import com.crazerium.waymark.network.MessageImageRequest;
@@ -36,10 +33,10 @@ public final class ClientImages {
 
     public static final class Image {
 
-        public final ResourceLocation texture;
+        public final DynamicTexture texture;
         public final int width, height;
 
-        Image(ResourceLocation texture, int width, int height) {
+        Image(DynamicTexture texture, int width, int height) {
             this.texture = texture;
             this.width = width;
             this.height = height;
@@ -49,6 +46,8 @@ public final class ClientImages {
     private static List<String> index = new ArrayList<>();
     private static final Map<String, Image> loaded = new HashMap<>();
     private static final Set<String> requested = new HashSet<>();
+    private static volatile int uploadId;
+    private static volatile String uploadResult;
 
     private ClientImages() {}
 
@@ -73,49 +72,47 @@ public final class ClientImages {
         try {
             BufferedImage picture = ImageIO.read(new ByteArrayInputStream(bytes));
             if (picture == null) return;
-            ResourceLocation texture = Minecraft.getMinecraft()
-                .getTextureManager()
-                .getDynamicTextureLocation("waymark_image", new DynamicTexture(picture));
-            loaded.put(name, new Image(texture, picture.getWidth(), picture.getHeight()));
+            cache(name, picture);
         } catch (IOException e) {
             Waymark.LOG.warn("Could not read quest image {}", name, e);
         }
     }
 
-    /**
-     * Sends a PNG from this computer to the server. Returns an error message key, or null if it was sent; the
-     * server checks it again and the new name arrives with the next index.
-     */
-    public static String upload(File file) {
-        if (!file.getName()
-            .toLowerCase()
-            .endsWith(".png")) return "waymark.images.not_png";
-        if (file.length() > 1024 * 1024) return "waymark.images.too_big";
-        try {
-            byte[] bytes = Files.readAllBytes(file.toPath());
-            for (MessageImageUpload part : MessageImageUpload.split(file.getName(), bytes))
-                WaymarkNetwork.CHANNEL.sendToServer(part);
-            return null;
-        } catch (IOException e) {
-            Waymark.LOG.warn("Could not read {}", file, e);
-            return "waymark.images.read_failed";
-        }
+    /** The server saves the upload unchanged, so the uploader already has the pixels when the receipt arrives. */
+    public static void cache(String name, BufferedImage picture) {
+        // In 1.7.10 TextureManager retains deleted dynamic textures, including their full pixel arrays.
+        Image image = new Image(new DynamicTexture(picture), picture.getWidth(), picture.getHeight());
+        Image previous = loaded.put(name, image);
+        if (previous != null) previous.texture.deleteGlTexture();
+    }
+
+    public static int upload(PngUpload png) {
+        int id = ++uploadId;
+        uploadResult = null;
+        for (MessageImageUpload part : MessageImageUpload.split(png.name, png.bytes, id))
+            WaymarkNetwork.CHANNEL.sendToServer(part);
+        return id;
+    }
+
+    public static void uploadFinished(int id, String savedName) {
+        if (id == uploadId) uploadResult = savedName;
+    }
+
+    /** Null while pending, empty on failure, otherwise the exact name chosen by the server. */
+    public static String uploadResult(int id) {
+        return id == uploadId ? uploadResult : "";
     }
 
     /** Forgets everything from the last server, freeing the textures. */
     public static void clear() {
         // Disconnects are handled off the render thread; textures may only be freed on it.
-        List<ResourceLocation> textures = new ArrayList<>();
-        for (Image image : loaded.values()) textures.add(image.texture);
+        List<Image> textures = new ArrayList<>(loaded.values());
         Minecraft.getMinecraft()
-            .func_152344_a(
-                () -> {
-                    for (ResourceLocation texture : textures) Minecraft.getMinecraft()
-                        .getTextureManager()
-                        .deleteTexture(texture);
-                });
+            .func_152344_a(() -> { for (Image image : textures) image.texture.deleteGlTexture(); });
         loaded.clear();
         requested.clear();
+        uploadId++;
+        uploadResult = null;
         index = new ArrayList<>();
     }
 }

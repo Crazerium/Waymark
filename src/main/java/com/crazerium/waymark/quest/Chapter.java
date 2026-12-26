@@ -20,6 +20,7 @@ public class Chapter extends QuestObject {
     private final String filename;
     private final List<Quest> quests = new ArrayList<>();
     private final List<QuestLink> links = new ArrayList<>();
+    private List<ChapterImage> backgrounds = Collections.emptyList();
 
     private String title = "";
     private List<String> description = new ArrayList<>();
@@ -66,6 +67,15 @@ public class Chapter extends QuestObject {
 
     public List<Quest> getQuests() {
         return Collections.unmodifiableList(quests);
+    }
+
+    /** Layers in drawing order, back to front. */
+    public List<ChapterImage> getBackgrounds() {
+        return backgrounds;
+    }
+
+    void setBackgrounds(List<ChapterImage> layers) {
+        backgrounds = Collections.unmodifiableList(new ArrayList<>(layers));
     }
 
     /** Quests from other chapters shown on this chapter's map. */
@@ -132,6 +142,7 @@ public class Chapter extends QuestObject {
 
     public JsonObject toJson() {
         JsonObject json = properties();
+        if (!backgrounds.isEmpty()) json.add("backgrounds", ChapterImage.write(backgrounds));
         JsonArray array = new JsonArray();
         for (Quest quest : quests) array.add(quest.toJson());
         json.add("quests", array);
@@ -149,6 +160,7 @@ public class Chapter extends QuestObject {
         chapter.title = JsonUtil.getString(json, "title", "");
         chapter.description = JsonUtil.getStringList(json, "description");
         chapter.icon = JsonUtil.readStack(JsonUtil.getObject(json, "icon"));
+        chapter.setBackgrounds(ChapterImage.read(JsonUtil.getArray(json, "backgrounds"), false));
         for (JsonElement e : JsonUtil.getArray(json, "quests")) {
             if (!e.isJsonObject()) continue;
             JsonObject questJson = e.getAsJsonObject();

@@ -8,7 +8,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.util.ResourceLocation;
 
 import org.lwjgl.opengl.GL11;
@@ -103,9 +102,7 @@ final class DescriptionPages {
                     GuiUtil.frame(left + (maxWidth - w) / 2, y, w, h, 0x40FFFFFF, 0xFF404860);
                     return h;
                 }
-                Minecraft.getMinecraft()
-                    .getTextureManager()
-                    .bindTexture(image.texture);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, image.texture.getGlTextureId());
                 size = new int[] { image.width, image.height };
             } else {
                 Minecraft.getMinecraft()
@@ -122,17 +119,7 @@ final class DescriptionPages {
             int x = align.equals("left") ? left
                 : align.equals("right") ? left + maxWidth - w : left + (maxWidth - w) / 2;
 
-            GL11.glColor4f(1, 1, 1, 1);
-            GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            Tessellator t = Tessellator.instance;
-            t.startDrawingQuads();
-            t.addVertexWithUV(x, y + h, 0, 0, 1);
-            t.addVertexWithUV(x + w, y + h, 0, 1, 1);
-            t.addVertexWithUV(x + w, y, 0, 1, 0);
-            t.addVertexWithUV(x, y, 0, 0, 0);
-            t.draw();
-            GL11.glDisable(GL11.GL_BLEND);
+            GuiUtil.drawBoundPicture(x, y, w, h, 1);
             return h;
         }
     }

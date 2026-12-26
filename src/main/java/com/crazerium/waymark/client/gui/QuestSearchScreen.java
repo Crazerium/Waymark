@@ -124,7 +124,7 @@ final class QuestSearchScreen extends GuiScreen {
             int bg = i == selected ? 0xFF354D70 : i == hovered ? 0xFF303848 : 0xFF1A1A24;
             GuiUtil.rect(x + 6, ry, w - 16, ROW - 1, bg);
             QuestState state = QuestState.of(quest);
-            GuiUtil.rect(x + 6, ry, 2, ROW - 1, state == QuestState.HIDDEN ? 0xFF9050C0 : state.color);
+            GuiUtil.rect(x + 6, ry, 2, ROW - 1, state.color);
             GuiUtil.item(quest.getIcon(), x + 11, ry + 3);
             String name = GuiUtil.colorCodes(QuestSearch.title(quest));
             fontRendererObj.drawString(GuiUtil.trim(fontRendererObj, name, w - 46), x + 32, ry + 2, 0xFFFFFF);

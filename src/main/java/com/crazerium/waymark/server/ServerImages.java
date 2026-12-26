@@ -25,9 +25,10 @@ import com.crazerium.waymark.Waymark;
 import com.crazerium.waymark.network.MessageBlob;
 import com.crazerium.waymark.network.MessageImageIndex;
 import com.crazerium.waymark.network.WaymarkNetwork;
+import com.crazerium.waymark.quest.ChapterImage;
 
 /**
- * Pictures for quest descriptions, kept in config/waymark/images. Clients get the list of names on login and fetch
+ * Pictures for quests and chapter backgrounds, kept in config/waymark/images. Clients get the list on login and fetch
  * each picture the first time they need it. Operators can upload new ones from the editor.
  */
 public final class ServerImages {
@@ -58,17 +59,12 @@ public final class ServerImages {
         return names;
     }
 
-    /** True for names that cannot leave the images folder or point at anything but a png. */
-    private static boolean validName(String name) {
-        return name.matches("[a-z0-9_.-]+\\.png") && !name.contains("..");
-    }
-
     public static void sendIndex(EntityPlayerMP player) {
         WaymarkNetwork.CHANNEL.sendTo(new MessageImageIndex(names()), player);
     }
 
     public static void sendImage(EntityPlayerMP player, String name) {
-        if (!validName(name)) return;
+        if (!ChapterImage.validName(name)) return;
         File file = new File(dir, name);
         if (!file.isFile()) return;
         try {
@@ -81,19 +77,19 @@ public final class ServerImages {
     }
 
     /** One part of an upload from an operator; the last part checks and saves the picture. */
-    public static void receiveUpload(EntityPlayerMP player, String requestedName, int part, int total, byte[] data) {
-        if (!ServerEditor.canEdit(player)) return;
+    public static String receiveUpload(EntityPlayerMP player, String requestedName, int part, int total, byte[] data) {
+        if (!ServerEditor.canEdit(player)) return null;
         UUID id = player.getUniqueID();
         if (part == 0) uploads.put(id, new ByteArrayOutputStream());
         ByteArrayOutputStream buffer = uploads.get(id);
-        if (buffer == null) return;
+        if (buffer == null) return null;
         buffer.write(data, 0, data.length);
         if (buffer.size() > MAX_BYTES) {
             uploads.remove(id);
             fail(player, "waymark: image is larger than 1 MB");
-            return;
+            return null;
         }
-        if (part < total - 1) return;
+        if (part < total - 1) return null;
         uploads.remove(id);
 
         byte[] bytes = buffer.toByteArray();
@@ -105,24 +101,26 @@ public final class ServerImages {
         }
         if (image == null) {
             fail(player, "waymark: that file is not a PNG image");
-            return;
+            return null;
         }
         if (image.getWidth() > MAX_SIZE || image.getHeight() > MAX_SIZE) {
             fail(player, "waymark: image is larger than " + MAX_SIZE + "x" + MAX_SIZE);
-            return;
+            return null;
         }
+        String name;
         try {
             Files.createDirectories(dir.toPath());
-            String name = freeName(requestedName);
+            name = freeName(requestedName);
             Files.write(new File(dir, name).toPath(), bytes);
             Waymark.LOG.info("{} uploaded quest image {}", player.getCommandSenderName(), name);
         } catch (IOException e) {
             Waymark.LOG.error("Failed to save quest image", e);
             fail(player, "waymark: could not save the image");
-            return;
+            return null;
         }
         // Everyone's picker and descriptions can use it right away.
         WaymarkNetwork.CHANNEL.sendToAll(new MessageImageIndex(names()));
+        return name;
     }
 
     /** A safe, unused file name based on what the uploader called the file. */

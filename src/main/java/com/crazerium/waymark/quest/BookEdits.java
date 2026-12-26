@@ -46,6 +46,7 @@ public final class BookEdits {
     public static final String ADD_LINK = "add_link";
     public static final String CREATE_CHAPTER = "create_chapter";
     public static final String UPDATE_CHAPTER = "update_chapter";
+    public static final String SET_BACKGROUNDS = "set_backgrounds";
     public static final String DELETE_CHAPTER = "delete_chapter";
     public static final String MOVE_CHAPTER = "move_chapter";
 
@@ -78,6 +79,13 @@ public final class BookEdits {
         JsonObject op = op(UPDATE_CHAPTER);
         op.addProperty("chapter", Ids.format(chapter.getId()));
         op.add("data", data);
+        return op;
+    }
+
+    public static JsonObject backgrounds(Chapter chapter, List<ChapterImage> layers) {
+        JsonObject op = op(SET_BACKGROUNDS);
+        op.addProperty("chapter", Ids.format(chapter.getId()));
+        op.add("backgrounds", ChapterImage.write(layers));
         return op;
     }
 
@@ -371,6 +379,14 @@ public final class BookEdits {
                 Chapter chapter = new Chapter(book, id, filename);
                 chapter.setTitle(JsonUtil.getString(op, "title", ""));
                 book.addChapter(chapter);
+                changed.add(chapter);
+                break;
+            }
+            case SET_BACKGROUNDS: {
+                Chapter chapter = chapter(book, op);
+                JsonElement layers = op.get("backgrounds");
+                if (layers == null || !layers.isJsonArray()) throw new IllegalArgumentException("Missing backgrounds");
+                chapter.setBackgrounds(ChapterImage.read(layers.getAsJsonArray(), true));
                 changed.add(chapter);
                 break;
             }

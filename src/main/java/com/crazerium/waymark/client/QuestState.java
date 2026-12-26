@@ -18,12 +18,12 @@ import cpw.mods.fml.relauncher.SideOnly;
 @SideOnly(Side.CLIENT)
 public enum QuestState {
 
-    HIDDEN(0),
-    LOCKED(0xFF555555),
-    AVAILABLE(0xFFCCCCCC),
+    HIDDEN(0xFFA373D7),
+    LOCKED(0xFF526479),
+    AVAILABLE(0xFF94CDE0),
     IN_PROGRESS(0xFF5599FF),
-    CLAIMABLE(0xFFFFCC00),
-    COMPLETED(0xFF55DD55);
+    CLAIMABLE(0xFFFFCC55),
+    COMPLETED(0xFF58D9A4);
 
     /** Border color of the quest node. */
     public final int color;

@@ -31,6 +31,7 @@ import com.crazerium.waymark.network.WaymarkNetwork;
 import com.crazerium.waymark.progress.TeamProgress;
 import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.Chapter;
+import com.crazerium.waymark.quest.ChapterImage;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.QuestLayout;
@@ -117,7 +118,7 @@ public class QuestBookScreen extends GuiScreen {
     private int listX, listY, listH, canvasX, canvasY, canvasW, canvasH;
     /** Current width of the chapter list; it animates between folded and open when not pinned. */
     private int listW = LIST_COLLAPSED;
-    private int pinX, searchX;
+    private int pinX, searchX, backgroundX = -1;
 
     @Override
     public void initGui() {
@@ -126,12 +127,16 @@ public class QuestBookScreen extends GuiScreen {
         listH = height - listY - MARGIN;
         boolean pinned = ClientSettings.isChapterListPinned();
         // A pinned list takes its own column; an unpinned one only keeps its folded strip and opens over the map.
-        canvasX = listX + (pinned ? LIST_FULL : LIST_COLLAPSED) + 4;
         if (pinned) listW = LIST_FULL;
-        canvasY = listY;
-        canvasW = width - canvasX - MARGIN;
-        canvasH = listH;
+        layoutCanvas(listX + (pinned ? LIST_FULL : LIST_COLLAPSED) + 4, listY, width - MARGIN, height - MARGIN);
         if (questView != null) questView.layout();
+    }
+
+    void layoutCanvas(int left, int top, int right, int bottom) {
+        canvasX = left;
+        canvasY = top;
+        canvasW = right - left;
+        canvasH = bottom - top;
     }
 
     @Override
@@ -376,11 +381,11 @@ public class QuestBookScreen extends GuiScreen {
         }
     }
 
-    private double worldX(int mx) {
+    double worldX(int mx) {
         return (mx - canvasX - canvasW / 2.0 - panX) / (GRID * zoom);
     }
 
-    private double worldY(int my) {
+    double worldY(int my) {
         return (my - canvasY - canvasH / 2.0 - panY) / (GRID * zoom);
     }
 
@@ -399,6 +404,14 @@ public class QuestBookScreen extends GuiScreen {
             minY = Math.min(minY, n.y);
             maxY = Math.max(maxY, n.y);
         }
+        if (minX > maxX && chapter != null) {
+            for (ChapterImage layer : chapter.getBackgrounds()) {
+                minX = Math.min(minX, layer.x);
+                maxX = Math.max(maxX, layer.x);
+                minY = Math.min(minY, layer.y);
+                maxY = Math.max(maxY, layer.y);
+            }
+        }
         if (minX > maxX) {
             panX = panY = 0;
             return;
@@ -408,11 +421,28 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     private double screenX(Node n) {
-        return canvasX + canvasW / 2.0 + panX + n.x * GRID * zoom;
+        return mapX(n.x);
     }
 
     private double screenY(Node n) {
-        return canvasY + canvasH / 2.0 + panY + n.y * GRID * zoom;
+        return mapY(n.y);
+    }
+
+    double mapX(double x) {
+        return canvasX + canvasW / 2.0 + panX + x * mapScale();
+    }
+
+    double mapY(double y) {
+        return canvasY + canvasH / 2.0 + panY + y * mapScale();
+    }
+
+    double mapScale() {
+        return GRID * zoom;
+    }
+
+    void panBy(int dx, int dy) {
+        panX += dx;
+        panY += dy;
     }
 
     private int halfSize(Node n) {
@@ -482,6 +512,9 @@ public class QuestBookScreen extends GuiScreen {
         if (GuiUtil.searchButton(searchX, MARGIN, hx, hy)) {
             showTooltip(Collections.singletonList(I18n.format("waymark.search.open")), mx, my);
         }
+        if (backgroundX >= 0 && GuiUtil.backgroundButton(backgroundX, MARGIN, hx, hy)) {
+            showTooltip(Collections.singletonList(I18n.format("waymark.background.menu")), mx, my);
+        }
 
         if (questView != null) {
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
@@ -545,6 +578,7 @@ public class QuestBookScreen extends GuiScreen {
 
     private void drawHeader(QuestBook book, int mx, int my) {
         int textX = Math.max(canvasX, searchX + 18);
+        backgroundX = -1;
         int right = width - MARGIN;
         editButtonW = 0;
         if (ClientQuests.canEdit()) {
@@ -573,6 +607,10 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (editMode) {
             right = editButtonX;
+            if (chapter != null && searchX + 34 <= right) {
+                backgroundX = searchX + 16;
+                textX = Math.max(textX, backgroundX + 18);
+            }
             String text;
             if (menu instanceof AlignmentMenu) text = I18n.format("waymark.align.hint");
             else if (selected.size() > 1) text = I18n.format("waymark.batch.selected", selected.size())
@@ -589,7 +627,8 @@ public class QuestBookScreen extends GuiScreen {
             if (drag == Drag.NONE && GuiUtil.inside(mx, my, textX, MARGIN, width - MARGIN - textX, 14)) {
                 List<String> lines = new ArrayList<>();
                 int wrap = Math.min(290, width - 32);
-                for (String key : new String[] { "select", "batch", "move", "connect", "copy", "history" }) {
+                for (String key : new String[] { "select", "batch", "background", "move", "connect", "copy",
+                    "history" }) {
                     for (Object line : fontRendererObj
                         .listFormattedStringToWidth(I18n.format("waymark.edit.help." + key), wrap))
                         lines.add((String) line);
@@ -687,8 +726,10 @@ public class QuestBookScreen extends GuiScreen {
             Chapter c = shown.get(i);
             boolean selected = c == chapter;
             if (c == dragged) GuiUtil.frame(listX + 1, y, listW - 2, ROW, 0x50FFCC00, 0xFFFFCC00);
-            else if (selected) GuiUtil.rect(listX + 1, y, listW - 2, ROW, 0xFF2A3550);
-            else if (!draggingChapter && mouseInList && GuiUtil.inside(mx, my, listX, y, listW, ROW))
+            else if (selected) {
+                GuiUtil.rect(listX + 1, y, listW - 2, ROW, 0xFF243E55);
+                GuiUtil.rect(listX + 1, y, 2, ROW, 0xFF71D8E9);
+            } else if (!draggingChapter && mouseInList && GuiUtil.inside(mx, my, listX, y, listW, ROW))
                 GuiUtil.rect(listX + 1, y, listW - 2, ROW, 0x30FFFFFF);
 
             GuiUtil.item(chapterIcon(c), listX + 3, y + 2);
@@ -759,6 +800,10 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     private void drawCanvas(int mx, int my) {
+        drawCanvas(mx, my, chapter == null ? Collections.emptyList() : chapter.getBackgrounds());
+    }
+
+    void drawCanvas(int mx, int my, List<ChapterImage> layers) {
         GuiUtil.frame(canvasX, canvasY, canvasW, canvasH, 0xC0080810, 0xFF404860);
         if (chapter == null) {
             drawCenteredString(
@@ -771,31 +816,43 @@ public class QuestBookScreen extends GuiScreen {
         }
 
         GuiUtil.scissor(canvasX + 1, canvasY + 1, canvasW - 2, canvasH - 2);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        MapArt.paper(canvasX, canvasY, canvasW, canvasH, mapX(0), mapY(0), mapScale(), editMode);
+        BackgroundScreen.drawLayers(this, layers, canvasX, canvasY, canvasW, canvasH);
 
         List<Node> nodes = nodes();
         Map<Long, Node> byQuest = new HashMap<>();
         for (Node n : nodes) byQuest.putIfAbsent(n.quest.getId(), n);
 
         // Lines join whatever is on this map, so links pull in connections to other chapters' quests.
-        float lineWidth = (float) Math.max(1, 2 * zoom * GuiUtil.guiScale());
+        Node hoveredNode = nodeAt(nodes, mx, my);
+        Quest hovered = hoveredNode != null ? hoveredNode.quest : null;
+        MapArt.begin();
         for (Node n : nodes) {
             for (Quest dep : n.quest.getDependencies()) {
                 if (n.quest.isLineHidden(dep)) continue;
                 Node from = byQuest.get(dep.getId());
                 if (from == null) continue;
+                double x = screenX(from), y = screenY(from), tx = screenX(n), ty = screenY(n);
+                if (Math.max(x, tx) < canvasX - 8 || Math.min(x, tx) > canvasX + canvasW + 8
+                    || Math.max(y, ty) < canvasY - 8
+                    || Math.min(y, ty) > canvasY + canvasH + 8) continue;
                 boolean done = from.state == QuestState.COMPLETED || from.state == QuestState.CLAIMABLE;
-                GuiUtil.line(
-                    screenX(from),
-                    screenY(from),
-                    screenX(n),
-                    screenY(n),
-                    lineWidth,
-                    done ? 0xC055DD55 : 0xC0905050);
+                MapArt.path(
+                    x,
+                    y,
+                    tx,
+                    ty,
+                    zoom,
+                    done,
+                    from == hoveredNode || n == hoveredNode,
+                    halfSize(from),
+                    halfSize(n));
             }
         }
 
-        Node hoveredNode = nodeAt(nodes, mx, my);
-        Quest hovered = hoveredNode != null ? hoveredNode.quest : null;
+        List<Node> visible = new ArrayList<>();
+        long now = System.currentTimeMillis();
         for (Node n : nodes) {
             Quest q = n.quest;
             QuestState state = n.state;
@@ -806,20 +863,23 @@ public class QuestBookScreen extends GuiScreen {
                 || cy + half < canvasY
                 || cy - half > canvasY + canvasH) continue;
 
-            // Hidden quests only show in edit mode; purple marks them as invisible to players.
-            int border = state == QuestState.HIDDEN ? 0xFF9050C0 : state.color;
-            if (n.sameAs(dragNode) && drag != Drag.NONE) border = 0xFFFFFFFF;
-            if (state == QuestState.CLAIMABLE) {
-                // Pulse so finished quests with unclaimed rewards stand out.
-                float pulse = (float) (0.6 + 0.4 * Math.sin(System.currentTimeMillis() / 200.0));
-                border = 0xFF000000 | ((int) (0xFF * pulse) << 16) | ((int) (0xCC * pulse) << 8);
-            }
-            if (!n.link && q.getId() == highlightedQuest && System.currentTimeMillis() < highlightUntil)
-                GuiUtil.rect(cx - half - 3, cy - half - 3, half * 2 + 6, half * 2 + 6, 0xFFFFCC55);
-            if (isSelected(n)) GuiUtil.rect(cx - half - 2, cy - half - 2, half * 2 + 4, half * 2 + 4, 0xFF55DDFF);
-            GuiUtil.frame(cx - half, cy - half, half * 2, half * 2, n == hoveredNode ? 0xFF303040 : 0xFF1A1A24, border);
-
-            ItemStack icon = q.getIcon();
+            visible.add(n);
+            MapArt.node(
+                cx,
+                cy,
+                half,
+                state,
+                n == hoveredNode,
+                isSelected(n),
+                !n.link && q.getId() == highlightedQuest && now < highlightUntil,
+                n.sameAs(dragNode) && drag != Drag.NONE);
+        }
+        MapArt.end();
+        for (Node n : visible) {
+            int cx = (int) Math.round(screenX(n)), cy = (int) Math.round(screenY(n));
+            int half = halfSize(n);
+            QuestState state = n.state;
+            ItemStack icon = n.quest.getIcon();
             if (icon != null) {
                 double scale = (half * 2 - 4) / 16.0;
                 GL11.glPushMatrix();
@@ -834,13 +894,21 @@ public class QuestBookScreen extends GuiScreen {
             if (state == QuestState.LOCKED || state == QuestState.HIDDEN)
                 GuiUtil.rect(cx - half + 1, cy - half + 1, half * 2 - 2, half * 2 - 2, 0xA0000000);
             if (state == QuestState.IN_PROGRESS) {
-                int barW = (int) ((half * 2 - 2) * QuestState.fraction(q));
+                int barW = (int) ((half * 2 - 2) * QuestState.fraction(n.quest));
                 GuiUtil.rect(cx - half + 1, cy + half - 3, barW, 2, QuestState.IN_PROGRESS.color);
             }
             // A link is marked with a small corner so players know the quest lives in another chapter.
             if (n.link) GuiUtil.rect(cx + half - 5, cy - half + 1, 4, 4, 0xFF55AAFF);
         }
+        MapArt.begin();
+        for (Node n : visible) {
+            int half = halfSize(n);
+            if (half >= 10 && (n.state == QuestState.COMPLETED || n.state == QuestState.CLAIMABLE))
+                MapArt.badge((int) Math.round(screenX(n)) + half - 7, (int) Math.round(screenY(n)) + half - 7, n.state);
+        }
+        MapArt.end();
         if (drag == Drag.CONNECT && dragMoved && dragNode != null) {
+            float lineWidth = (float) Math.max(1, 2 * zoom * GuiUtil.guiScale());
             GuiUtil.line(screenX(dragNode), screenY(dragNode), lastMouseX, lastMouseY, lineWidth, 0xFFFFCC00);
         }
         if (drag == Drag.SELECT && dragMoved) {
@@ -914,6 +982,10 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (button == 0 && GuiUtil.inside(mx, my, searchX, MARGIN, 14, 14)) {
             openSearch();
+            return;
+        }
+        if (button == 0 && backgroundX >= 0 && GuiUtil.inside(mx, my, backgroundX, MARGIN, 14, 14)) {
+            editBackground(chapter);
             return;
         }
         if (AppEng.available() && isShiftKeyDown() && GuiUtil.inside(mx, my, pinX + 16, MARGIN + 1, 18, 12)) {
@@ -1109,10 +1181,23 @@ public class QuestBookScreen extends GuiScreen {
         menu.add(
             I18n.format("waymark.edit.edit_chapter"),
             () -> mc.displayGuiScreen(new ChapterEditScreen(this, clicked)));
+        menu.add(I18n.format("waymark.background.menu"), () -> editBackground(clicked));
         menu.addDangerous(
             I18n.format("waymark.edit.delete_chapter"),
             I18n.format("waymark.edit.confirm"),
             () -> ClientQuests.sendEdit(BookEdits.deleteChapter(clicked)));
+    }
+
+    private BackgroundScreen editBackground(Chapter target) {
+        if (!isEditing() || target == null
+            || ClientQuests.getBook() != target.getBook()
+            || target.getBook()
+                .get(target.getId()) != target)
+            return null;
+        if (target != chapter) selectChapter(target);
+        BackgroundScreen screen = new BackgroundScreen(this, chapter);
+        mc.displayGuiScreen(screen);
+        return screen;
     }
 
     /** A checkable menu entry that switches the quest to {@code mode}, or back to always visible if it is on. */
@@ -1129,8 +1214,8 @@ public class QuestBookScreen extends GuiScreen {
     private void openEditMenu(Node node, int mx, int my) {
         menu = new ContextMenu(mx, my);
         if (node == null) {
-            double x = snap(worldX(mx)), y = snap(worldY(my));
-            // Like FTB Quests: pick a task type, fill in its form, and a quest with that task appears here.
+            double imageX = worldX(mx), imageY = worldY(my);
+            double x = snap(imageX), y = snap(imageY);
             Chapter target = chapter;
             menu = ObjectEditScreen.typeMenu(this, mx, my, true, task -> {
                 JsonObject data = new JsonObject();
@@ -1139,6 +1224,12 @@ public class QuestBookScreen extends GuiScreen {
                 data.add("tasks", tasks);
                 ClientQuests.sendEdit(BookEdits.createQuest(target, x, y, data));
             });
+            menu.add("§b" + I18n.format("waymark.background.insert"), () -> {
+                BackgroundScreen screen = editBackground(target);
+                if (screen != null) screen.pickAt(imageX, imageY);
+            });
+            if (!target.getBackgrounds()
+                .isEmpty()) menu.add(I18n.format("waymark.background.menu"), () -> editBackground(target));
             if (!clipboard.isEmpty()) menu.add(
                 clipboard.get(0)
                     .getIcon(),
@@ -1251,6 +1342,10 @@ public class QuestBookScreen extends GuiScreen {
             return true;
         }
         if (!isCtrlKeyDown()) return false;
+        if (key == Keyboard.KEY_B) {
+            if (!Keyboard.isRepeatEvent()) editBackground(chapter);
+            return true;
+        }
         if (selected.size() > 1 && (key == Keyboard.KEY_E || key == Keyboard.KEY_L)) {
             if (!Keyboard.isRepeatEvent()) {
                 if (key == Keyboard.KEY_E) editSelection();
@@ -1300,7 +1395,7 @@ public class QuestBookScreen extends GuiScreen {
     }
 
     /** Zooms while keeping the point under the cursor in place. */
-    private void zoomAt(int mx, int my, double factor) {
+    void zoomAt(int mx, int my, double factor) {
         double next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor));
         double cx = canvasX + canvasW / 2.0;
         double cy = canvasY + canvasH / 2.0;

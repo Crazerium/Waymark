@@ -40,8 +40,8 @@ import cpw.mods.fml.relauncher.SideOnly;
 class QuestView {
 
     private static final int CELL = 20;
-    private static final int TASK_COLOR = 0x6670FF;
-    private static final int REWARD_COLOR = 0xFFAA22;
+    private static final int TASK_COLOR = 0x95CEFF;
+    private static final int REWARD_COLOR = 0xFFD072;
 
     private static final class Area {
 
@@ -92,11 +92,15 @@ class QuestView {
         TeamProgress progress = ClientQuests.getProgress();
         boolean editing = QuestBookScreen.isEditing();
 
-        GuiUtil.rect(0, 0, screen.width, screen.height, 0x80000000);
-        GuiUtil.frame(x, y, w, h, 0xF0101018, QuestState.of(quest).color);
+        int accent = QuestState.of(quest).color;
+        GuiUtil.rect(0, 0, screen.width, screen.height, 0x99040A13);
+        GuiUtil.rect(x - 2, y + 2, w + 4, h + 2, 0x99040A13);
+        GuiUtil.frame(x, y, w, h, 0xFF101A29, accent);
 
         // Header: icon, centred title, close button.
-        GuiUtil.item(quest.getIcon(), x + 4, y + 3);
+        GuiUtil.rect(x + 1, y + 1, w - 2, 20, 0xFF20344A);
+        GuiUtil.rect(x + 1, y + 1, 2, 20, accent);
+        GuiUtil.item(quest.getIcon(), x + 5, y + 3);
         String title = GuiUtil.trim(font, GuiUtil.colorCodes(quest.getDisplayTitle()), w - 50);
         font.drawStringWithShadow(title, x + (w - font.getStringWidth(title)) / 2, y + 7, 0xFFFFFF);
         int closeX = x + w - 16;
@@ -107,6 +111,8 @@ class QuestView {
         // Task and reward columns.
         int colW = (w - 2) / 2;
         int top = y + 24;
+        GuiUtil.rect(x + 1, top - 2, colW, 12, 0xFF1A2C44);
+        GuiUtil.rect(x + 1 + colW, top - 2, colW, 12, 0xFF322B24);
         font.drawString(
             I18n.format("waymark.gui.tasks"),
             x + (colW - font.getStringWidth(I18n.format("waymark.gui.tasks"))) / 2,
@@ -227,6 +233,10 @@ class QuestView {
         return new int[] { startX + (index % perRow) * CELL + 2, top + row * CELL + 2 };
     }
 
+    private static void slot(int[] p, boolean hover, int border) {
+        GuiUtil.frame(p[0] - 1, p[1] - 1, 18, 18, hover ? 0xFF36516C : 0xFF172337, hover ? 0xFFE1F4FF : border);
+    }
+
     private static int rowsBottom(int count, int colW, int top) {
         int perRow = Math.max(1, (colW - 8) / CELL);
         return top + Math.max(1, (count + perRow - 1) / perRow) * CELL;
@@ -244,8 +254,7 @@ class QuestView {
             boolean done = progress != null && (progress.isComplete(task) || progress.isCompleted(quest));
             boolean submittable = canProgress && !done && task.hasSubmitButton();
             boolean hover = GuiUtil.inside(mx, my, p[0] - 1, p[1] - 1, 18, 18);
-            if (hover || submittable) GuiUtil
-                .frame(p[0] - 1, p[1] - 1, 18, 18, hover ? 0x40FFFFFF : 0, submittable ? 0xFF6670FF : 0xFF808080);
+            slot(p, hover, submittable ? 0xFF78BAF5 : done ? QuestState.COMPLETED.color : 0xFF344A62);
             ItemStack icon = task.getIcon();
             if (icon != null) GuiUtil.item(icon, p[0], p[1]);
             else font.drawString("?", p[0] + 5, p[1] + 4, 0xFFFFFF);
@@ -303,8 +312,8 @@ class QuestView {
             if (claimable) {
                 float pulse = (float) (0.6 + 0.4 * Math.sin(System.currentTimeMillis() / 200.0));
                 int gold = 0xFF000000 | ((int) (0xFF * pulse) << 16) | ((int) (0xAA * pulse) << 8);
-                GuiUtil.frame(p[0] - 1, p[1] - 1, 18, 18, hover ? 0x40FFFFFF : 0, gold);
-            } else if (hover) GuiUtil.frame(p[0] - 1, p[1] - 1, 18, 18, 0x40FFFFFF, 0xFF808080);
+                slot(p, hover, gold);
+            } else slot(p, hover, claimed ? QuestState.COMPLETED.color : 0xFF344A62);
             ItemStack icon = reward.getIcon();
             if (icon != null) GuiUtil.item(icon, p[0], p[1]);
             if (claimed) font.drawStringWithShadow("§a✔", p[0] + 10, p[1] + 9, 0xFFFFFF);

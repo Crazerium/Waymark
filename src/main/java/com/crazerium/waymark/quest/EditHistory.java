@@ -134,6 +134,10 @@ public final class EditHistory {
                     book.getChapters()
                         .indexOf(chapter));
             }
+            case BookEdits.SET_BACKGROUNDS: {
+                Chapter chapter = BookEdits.chapter(book, op);
+                return BookEdits.backgrounds(chapter, chapter.getBackgrounds());
+            }
             case BookEdits.UPDATE_CHAPTER: {
                 Chapter chapter = BookEdits.chapter(book, op);
                 JsonObject properties = chapter.properties();

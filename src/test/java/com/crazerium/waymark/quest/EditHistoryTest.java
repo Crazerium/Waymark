@@ -64,6 +64,85 @@ class EditHistoryTest {
     }
 
     @Test
+    void chapterBackgroundsPersistAndReplayAsOneEdit(@TempDir File directory) throws IOException {
+        QuestBookStorage storage = new QuestBookStorage(directory);
+        storage.save(book);
+        assertFalse(
+            first.toJson()
+                .has("backgrounds"));
+        ChapterImage sky = new ChapterImage("sky.png", -2.25, 3.5, 12, 65);
+        ChapterImage logo = new ChapterImage("logo.png", 0, 0, 1.5, 100);
+        JsonObject layers = BookEdits.backgrounds(first, Arrays.asList(sky, logo));
+        QuestBook client = BookSync.read(BookSync.write(book));
+        EditHistory.Result result = edit(layers);
+        replay(client, result);
+        storage.saveChapters(book, result.changed);
+        assertEquals(BookSync.write(book), BookSync.write(storage.load()));
+        assertEquals(
+            "sky.png",
+            first.getBackgrounds()
+                .get(0).name);
+        assertEquals(
+            "logo.png",
+            first.getBackgrounds()
+                .get(1).name);
+        assertEquals(6, sky.height(512, 256));
+        assertEquals(3, sky.width(256, 1024));
+        replay(client, edit(BookEdits.history(false)));
+        assertFalse(
+            first.toJson()
+                .has("backgrounds"));
+        replay(client, edit(BookEdits.history(true)));
+        assertEquals(BookSync.write(book), BookSync.write(storage.load()));
+        JsonObject rename = first.properties();
+        rename.addProperty("title", "Renamed");
+        edit(BookEdits.updateChapter(first, rename));
+        assertEquals(
+            2,
+            first.getBackgrounds()
+                .size());
+        roundTrip(BookEdits.backgrounds(first, Arrays.asList(logo, sky)));
+        roundTrip(BookEdits.backgrounds(first, Collections.emptyList()));
+        assertFalse(
+            first.toJson()
+                .has("backgrounds"));
+        edit(layers);
+        roundTrip(BookEdits.deleteChapter(first));
+    }
+
+    @Test
+    void badBackgroundEditsAreAtomicButBadFileLayersDoNotHideQuests() {
+        ChapterImage image = new ChapterImage("tree.png", 3, 5, 1, 50);
+        JsonObject op = BookEdits.backgrounds(first, Arrays.asList(image, image));
+        JsonObject bad = op.getAsJsonArray("backgrounds")
+            .get(1)
+            .getAsJsonObject();
+        bad.addProperty("name", "../tree.png");
+        assertThrows(IllegalArgumentException.class, () -> history.apply(author, op));
+        bad.addProperty("name", "tree.png");
+        bad.addProperty("opacity", 50.5);
+        assertThrows(IllegalArgumentException.class, () -> history.apply(author, op));
+        assertThrows(IllegalArgumentException.class, () -> new ChapterImage("tree.png", Double.NaN, 0, 1, 50));
+        assertThrows(IllegalArgumentException.class, () -> new ChapterImage("tree.png", 0, 0, -1, 50));
+        assertTrue(
+            first.getBackgrounds()
+                .isEmpty());
+        assertEquals("nothing_to_undo", history.apply(author, BookEdits.history(false)).feedback);
+        JsonObject file = first.toJson();
+        file.add("backgrounds", op.get("backgrounds"));
+        Chapter loaded = Chapter.fromJson(new QuestBook(), first.getFilename(), file);
+        assertEquals(
+            1,
+            loaded.getBackgrounds()
+                .size());
+        assertEquals(
+            first.getQuests()
+                .size(),
+            loaded.getQuests()
+                .size());
+    }
+
+    @Test
     void movesAndBranchingHistory() {
         edit(BookEdits.moveQuest(a, 2, 3));
         edit(BookEdits.moveQuest(a, 4, 5));

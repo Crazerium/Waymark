@@ -8,6 +8,7 @@ import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.entity.RenderItem;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.item.ItemStack;
 
 import org.lwjgl.opengl.GL11;
@@ -56,6 +57,17 @@ final class GuiUtil {
         return hover;
     }
 
+    static boolean backgroundButton(int x, int y, int mx, int my) {
+        boolean hover = inside(mx, my, x, y, 14, 14);
+        frame(x, y, 14, 14, hover ? 0xFF355E80 : 0xFF20354B, hover ? 0xFFFFFFFF : 0xFF8090B0);
+        rect(x + 3, y + 3, 2, 2, 0xFFFFD179);
+        for (int i = 0; i < 6; i++) rect(x + 8 - i / 2, y + 5 + i, 1 + i, 1, 0xFF8FC5E3);
+        rect(x + 4, y + 7, 1, 1, 0xFF60DBB3);
+        rect(x + 3, y + 8, 3, 1, 0xFF60DBB3);
+        rect(x + 2, y + 9, 5, 2, 0xFF60DBB3);
+        return hover;
+    }
+
     /** Draws a 16x16 item with its top-left corner at (x, y). Leaves depth testing off. */
     static void item(ItemStack stack, int x, int y) {
         if (stack == null || stack.getItem() == null) return;
@@ -68,6 +80,29 @@ final class GuiUtil {
         GL11.glDisable(GL12.GL_RESCALE_NORMAL);
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glColor4f(1, 1, 1, 1);
+    }
+
+    static void picture(DynamicTexture texture, double x, double y, double w, double h, float opacity) {
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture.getGlTextureId());
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        drawBoundPicture(x, y, w, h, opacity);
+    }
+
+    static void drawBoundPicture(double x, double y, double w, double h, float opacity) {
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glColor4f(1, 1, 1, opacity);
+        Tessellator t = Tessellator.instance;
+        t.startDrawingQuads();
+        t.addVertexWithUV(x, y + h, 0, 0, 1);
+        t.addVertexWithUV(x + w, y + h, 0, 1, 1);
+        t.addVertexWithUV(x + w, y, 0, 1, 0);
+        t.addVertexWithUV(x, y, 0, 0, 0);
+        t.draw();
+        GL11.glColor4f(1, 1, 1, 1);
+        GL11.glEnable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_BLEND);
     }
 
     static void line(double x1, double y1, double x2, double y2, float width, int color) {
