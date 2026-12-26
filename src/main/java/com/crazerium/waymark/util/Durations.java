@@ -11,16 +11,19 @@ public final class Durations {
             .toLowerCase()
             .replace(" ", "");
         if (s.isEmpty()) return -1;
-        if (s.matches("\\d+")) return Long.parseLong(s);
+        if (s.matches("\\d+")) s += "s";
         if (!s.matches("(\\d+[dhms])+")) return -1;
         long total = 0;
         long number = 0;
         for (char c : s.toCharArray()) {
             if (Character.isDigit(c)) {
+                if (number > (Long.MAX_VALUE - (c - '0')) / 10) return -1;
                 number = number * 10 + (c - '0');
                 continue;
             }
-            total += number * (c == 'd' ? 86400 : c == 'h' ? 3600 : c == 'm' ? 60 : 1);
+            int unit = c == 'd' ? 86400 : c == 'h' ? 3600 : c == 'm' ? 60 : 1;
+            if (number > (Long.MAX_VALUE - total) / unit) return -1;
+            total += number * unit;
             number = 0;
         }
         return total;

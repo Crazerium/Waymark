@@ -101,11 +101,16 @@ class ContextMenu {
         }
     }
 
+    int hoveredIndex(int mx, int my) {
+        if (!GuiUtil.inside(mx, my, x, y + 2, w, items.size() * ITEM_H)) return -1;
+        return (my - y - 2) / ITEM_H;
+    }
+
     /** Returns false if the click was outside, meaning the menu should close. */
     boolean mouseClicked(int mx, int my) {
         if (!GuiUtil.inside(mx, my, x, y, w, height())) return false;
-        int index = (my - y - 2) / ITEM_H;
-        if (index < 0 || index >= items.size()) return true;
+        int index = hoveredIndex(mx, my);
+        if (index < 0) return true;
         Item item = items.get(index);
         if (item.confirmLabel != null && !item.armed) {
             item.armed = true;

@@ -186,6 +186,59 @@ class EditHistoryTest {
     }
 
     @Test
+    void settingsAndLayoutsAreSingleStepsAndReplayOnAnotherBook() {
+        a.setSize(0.375);
+        b.setSize(2);
+        b.setOptional(true);
+        b.setRepeatable(true);
+        b.setRepeatCooldown(600);
+        b.setVisibility(Visibility.NEVER);
+        b.addDependency(a);
+        b.setLineHidden(a, true);
+        a.addTask(BuiltinTypes.CHECKMARK_TASK);
+        b.addReward(BuiltinTypes.XP_REWARD);
+        second.addLink(b, 5, 6);
+        JsonObject patch = new JsonObject();
+        patch.addProperty("size", 1.25);
+        patch.addProperty("visibility", "unlocked");
+        patch.addProperty("repeatable", true);
+        patch.addProperty("repeat_cooldown", 3600);
+        patch.addProperty("optional", false);
+        patch.addProperty("auto_claim", true);
+        patch.addProperty("task_mode", "any");
+        patch.addProperty("dependency_mode", "one");
+        List<Quest> group = Arrays.asList(b, a);
+        roundTrip(BookEdits.updateQuests(group, patch));
+        for (Quest q : group) {
+            assertEquals(1.25, q.getSize());
+            assertEquals(Visibility.UNLOCKED, q.getVisibility());
+            assertTrue(q.isRepeatable() && q.isAutoClaim() && !q.isOptional());
+            assertEquals(3600, q.getRepeatCooldown());
+            assertEquals(LogicMode.ANY, q.getTaskMode());
+            assertEquals(LogicMode.ONE, q.getDependencyMode());
+        }
+        roundTrip(BookEdits.alignQuests(group, QuestLayout.COLUMN));
+        assertEquals(a.getX(), b.getX());
+        assertThrows(IllegalArgumentException.class, () -> history.apply(author, BookEdits.op("restore_settings")));
+    }
+
+    @Test
+    void unchangedSelectionPreservesRedo() {
+        List<Quest> group = Arrays.asList(a, b);
+        JsonObject settings = new JsonObject();
+        settings.addProperty("optional", false);
+        edit(BookEdits.alignQuests(group, QuestLayout.TOP));
+        edit(BookEdits.moveQuest(a, 9, 0));
+        edit(BookEdits.history(false));
+        int version = book.getVersion();
+        assertNull(history.apply(author, BookEdits.updateQuests(group, settings)).edit);
+        assertNull(history.apply(author, BookEdits.alignQuests(group, QuestLayout.TOP)).edit);
+        assertEquals(version, book.getVersion());
+        edit(BookEdits.history(true));
+        assertEquals(9, a.getX());
+    }
+
+    @Test
     void cannotUndoAnotherAuthorOrSubmitRestorationData() {
         UUID other = UUID.randomUUID();
         edit(BookEdits.moveQuest(a, 1, 2));

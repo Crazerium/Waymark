@@ -7,6 +7,8 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import com.crazerium.waymark.util.Ids;
@@ -28,6 +30,8 @@ public final class BookEdits {
     public static final String REDO = "redo";
     public static final String MOVE_QUEST = "move_quest";
     public static final String MOVE_QUESTS = "move_quests";
+    public static final String UPDATE_QUESTS = "update_quests";
+    public static final String ALIGN_QUESTS = "align_quests";
     public static final String COPY_QUESTS = "copy_quests";
     public static final String LINK_QUESTS = "link_quests";
     public static final String MOVE_LINK = "move_link";
@@ -95,8 +99,8 @@ public final class BookEdits {
         return op(redo ? REDO : UNDO);
     }
 
-    /** A selection consists of original quests from one chapter. One offset preserves their relative positions. */
-    public static JsonObject group(String action, Collection<Quest> quests, Chapter target, double dx, double dy) {
+    /** A selection consists of original quests from one chapter. */
+    private static JsonObject selected(String action, Collection<Quest> quests) {
         if (quests.isEmpty()) throw new IllegalArgumentException("Empty quest selection");
         JsonObject op = op(action);
         op.addProperty(
@@ -106,12 +110,30 @@ public final class BookEdits {
                     .next()
                     .getChapter()
                     .getId()));
-        op.addProperty("chapter", Ids.format(target.getId()));
-        op.addProperty("dx", dx);
-        op.addProperty("dy", dy);
         JsonArray ids = new JsonArray();
         for (Quest q : quests) ids.add(new JsonPrimitive(Ids.format(q.getId())));
         op.add("quests", ids);
+        return op;
+    }
+
+    public static JsonObject group(String action, Collection<Quest> quests, Chapter target, double dx, double dy) {
+        JsonObject op = selected(action, quests);
+        op.addProperty("chapter", Ids.format(target.getId()));
+        op.addProperty("dx", dx);
+        op.addProperty("dy", dy);
+        return op;
+    }
+
+    /** Send only the explicitly chosen properties, never the contents of the quests. */
+    public static JsonObject updateQuests(Collection<Quest> quests, JsonObject settings) {
+        JsonObject op = selected(UPDATE_QUESTS, quests);
+        op.add("settings", settings);
+        return op;
+    }
+
+    public static JsonObject alignQuests(Collection<Quest> quests, QuestLayout layout) {
+        JsonObject op = selected(ALIGN_QUESTS, quests);
+        op.addProperty("layout", layout.key);
         return op;
     }
 
@@ -199,6 +221,38 @@ public final class BookEdits {
                 Quest quest = quest(book, op, "quest");
                 quest.setPosition(coord(op, "x"), coord(op, "y"));
                 changed.add(quest.getChapter());
+                break;
+            }
+            case UPDATE_QUESTS: {
+                List<Quest> quests = selection(book, op);
+                Map<QuestSetting, JsonPrimitive> patch = QuestSetting.parse(JsonUtil.getObject(op, "settings"));
+                for (Quest q : quests) {
+                    for (Map.Entry<QuestSetting, JsonPrimitive> field : patch.entrySet()) {
+                        if (field.getKey()
+                            .get(q)
+                            .equals(field.getValue())) continue;
+                        field.getKey()
+                            .set(q, field.getValue());
+                        changed.add(q.getChapter());
+                    }
+                }
+                if (changed.isEmpty()) return changed;
+                break;
+            }
+            case ALIGN_QUESTS: {
+                QuestLayout layout = QuestLayout.valueOf(
+                    JsonUtil.getString(op, "layout", "")
+                        .toUpperCase(Locale.ROOT));
+                Map<Quest, QuestLayout.Position> moves = layout.preview(selection(book, op));
+                if (moves.isEmpty()) return changed;
+                for (QuestLayout.Position pos : moves.values()) {
+                    validateCoord(pos.x, "x");
+                    validateCoord(pos.y, "y");
+                }
+                moves.forEach((q, pos) -> {
+                    q.setPosition(pos.x, pos.y);
+                    changed.add(q.getChapter());
+                });
                 break;
             }
             case MOVE_QUESTS:

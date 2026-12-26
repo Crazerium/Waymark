@@ -33,6 +33,7 @@ import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.Chapter;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
+import com.crazerium.waymark.quest.QuestLayout;
 import com.crazerium.waymark.quest.QuestLink;
 import com.crazerium.waymark.quest.QuestObject;
 import com.crazerium.waymark.quest.Reward;
@@ -305,6 +306,10 @@ public class QuestBookScreen extends GuiScreen {
 
     private void addNode(List<Node> nodes, Node node) {
         if (node.state == QuestState.HIDDEN && !editMode) return;
+        if (!node.link && menu instanceof AlignmentMenu) {
+            QuestLayout.Position pos = ((AlignmentMenu) menu).preview.get(node.quest);
+            if (pos != null) node = new Node(node.quest, pos.x, pos.y, node.size, -1);
+        }
         if (drag == Drag.MOVE && dragMoved && (node.sameAs(dragNode) || isSelected(node))) {
             double dx = dragOffset(dragNode.x, lastMouseX - dragStartX);
             double dy = dragOffset(dragNode.y, lastMouseY - dragStartY);
@@ -340,6 +345,7 @@ public class QuestBookScreen extends GuiScreen {
     private void refreshSelection(QuestBook book) {
         if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
         cancelDrag();
+        if (menu instanceof AlignmentMenu) menu = null;
         if (book != cachedBook) {
             selected.clear();
             clipboard.clear();
@@ -455,6 +461,7 @@ public class QuestBookScreen extends GuiScreen {
         }
 
         // While the quest window or a menu is open the map behind it must not react to the mouse.
+        if (menu instanceof AlignmentMenu) ((AlignmentMenu) menu).previewAt(mx, my);
         boolean blocked = questView != null || menu != null || prompt != null;
         int hx = blocked ? -1 : mx;
         int hy = blocked ? -1 : my;
@@ -566,10 +573,15 @@ public class QuestBookScreen extends GuiScreen {
         }
         if (editMode) {
             right = editButtonX;
-            String text = selected.isEmpty() ? I18n.format("waymark.edit.help")
+            String text;
+            if (menu instanceof AlignmentMenu) text = I18n.format("waymark.align.hint");
+            else if (selected.size() > 1) text = I18n.format("waymark.batch.selected", selected.size())
+                + (clipboard.isEmpty() ? "" : " | " + I18n.format("waymark.edit.copied", clipboard.size()));
+            else if (!clipboard.isEmpty())
+                text = selected.isEmpty() ? I18n.format("waymark.edit.copied", clipboard.size())
+                    : I18n.format("waymark.edit.selection_and_copy", selected.size(), clipboard.size());
+            else text = selected.isEmpty() ? I18n.format("waymark.edit.help")
                 : I18n.format("waymark.edit.selected", selected.size());
-            if (!clipboard.isEmpty()) text = selected.isEmpty() ? I18n.format("waymark.edit.copied", clipboard.size())
-                : I18n.format("waymark.edit.selection_and_copy", selected.size(), clipboard.size());
             if (right - textX > 24) {
                 String help = GuiUtil.trim(fontRendererObj, text, right - textX - 8);
                 fontRendererObj.drawString(help, textX, MARGIN + 4, 0xFFCC66);
@@ -577,7 +589,7 @@ public class QuestBookScreen extends GuiScreen {
             if (drag == Drag.NONE && GuiUtil.inside(mx, my, textX, MARGIN, width - MARGIN - textX, 14)) {
                 List<String> lines = new ArrayList<>();
                 int wrap = Math.min(290, width - 32);
-                for (String key : new String[] { "select", "move", "connect", "copy", "history" }) {
+                for (String key : new String[] { "select", "batch", "move", "connect", "copy", "history" }) {
                     for (Object line : fontRendererObj
                         .listFormattedStringToWidth(I18n.format("waymark.edit.help." + key), wrap))
                         lines.add((String) line);
@@ -888,8 +900,12 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
         if (menu != null) {
-            if (!menu.mouseClicked(mx, my)) menu = null;
-            else playClick();
+            ContextMenu clicked = menu;
+            if (clicked instanceof AlignmentMenu && button != 0) menu = null;
+            else if (!clicked.mouseClicked(mx, my)) {
+                // A command may have opened a submenu.
+                if (menu == clicked) menu = null;
+            } else playClick();
             return;
         }
         if (questView != null) {
@@ -1140,8 +1156,12 @@ public class QuestBookScreen extends GuiScreen {
                 () -> ClientQuests.sendEdit(BookEdits.deleteLink(chapter, index)));
         } else {
             Quest quest = node.quest;
-            menu.add(I18n.format("waymark.edit.edit_quest"), () -> editQuest(quest));
             int count = selected.contains(quest) ? selected.size() : 1;
+            if (count > 1) {
+                menu.add(I18n.format("waymark.batch.menu", count), this::editSelection);
+                menu.add(I18n.format("waymark.align.menu", count), this::alignSelection);
+            }
+            menu.add(I18n.format("waymark.edit.edit_quest"), () -> editQuest(quest));
             menu.add(I18n.format("waymark.edit.copy_quests", count), () -> copy(quest));
             menu.add(I18n.format("waymark.edit.copy_link"), () -> linkClipboard = quest.getId());
             visibilityToggle(menu, quest, Visibility.NEVER, "waymark.edit.hide_editor_only");
@@ -1150,6 +1170,50 @@ public class QuestBookScreen extends GuiScreen {
                 I18n.format("waymark.edit.delete_quest"),
                 I18n.format("waymark.edit.confirm"),
                 () -> ClientQuests.sendEdit(BookEdits.deleteQuest(quest)));
+        }
+    }
+
+    private boolean canEditSelection() {
+        return isEditing() && selected.size() > 1
+            && cachedBook != null
+            && cachedBook == ClientQuests.getBook()
+            && cachedBook.getVersion() == cachedBookVersion;
+    }
+
+    private void editSelection() {
+        if (canEditSelection()) mc.displayGuiScreen(new QuestBatchScreen(this, selected));
+    }
+
+    private void alignSelection() {
+        if (!canEditSelection()) return;
+        // Keep the menu on the side opposite the selected quests so the preview remains visible.
+        double center = selected.stream()
+            .mapToDouble(Quest::getX)
+            .average()
+            .orElse(0);
+        menu = new AlignmentMenu(panX + center * GRID * zoom < 0 ? width : MARGIN, canvasY);
+    }
+
+    private final class AlignmentMenu extends ContextMenu {
+
+        private final QuestLayout[] layouts = QuestLayout.values();
+        private int hovered = -1;
+        private Map<Quest, QuestLayout.Position> preview = Collections.emptyMap();
+
+        AlignmentMenu(int x, int y) {
+            super(x, y);
+            for (QuestLayout layout : layouts) {
+                add(
+                    I18n.format("waymark.align." + layout.key),
+                    () -> { if (canEditSelection()) ClientQuests.sendEdit(BookEdits.alignQuests(selected, layout)); });
+            }
+        }
+
+        void previewAt(int mx, int my) {
+            int index = hoveredIndex(mx, my);
+            if (index == hovered) return;
+            hovered = index;
+            preview = index < 0 ? Collections.emptyMap() : layouts[index].preview(selected);
         }
     }
 
@@ -1177,6 +1241,13 @@ public class QuestBookScreen extends GuiScreen {
             return true;
         }
         if (drag != Drag.NONE || chapter == null || !isCtrlKeyDown()) return false;
+        if (selected.size() > 1 && (key == Keyboard.KEY_E || key == Keyboard.KEY_L)) {
+            if (!Keyboard.isRepeatEvent()) {
+                if (key == Keyboard.KEY_E) editSelection();
+                else alignSelection();
+            }
+            return true;
+        }
         if (key == Keyboard.KEY_A) {
             selected.clear();
             selected.addAll(chapter.getQuests());

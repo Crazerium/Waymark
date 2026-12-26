@@ -27,6 +27,7 @@ public final class EditHistory {
     private static final int MAX_BYTES = 16 * 1024 * 1024;
     private static final String RESTORE = "restore_chapters";
     private static final String POSITIONS = "restore_positions";
+    private static final String SETTINGS = "restore_settings";
 
     private static final class Entry {
 
@@ -75,6 +76,9 @@ public final class EditHistory {
 
         JsonObject inverse = inverse(name, request);
         Set<Chapter> changed = BookEdits.apply(book, request);
+        // Applying a layout twice or choosing values the whole group already has must preserve redo.
+        if (changed.isEmpty() && (BookEdits.ALIGN_QUESTS.equals(name) || BookEdits.UPDATE_QUESTS.equals(name)))
+            return new Result(null, null, null);
         if (inverse.equals(request)) return new Result(request, changed, null);
         Entry entry = new Entry(author, inverse, request);
         while (!redo.isEmpty()) bytes -= redo.pop()
@@ -157,11 +161,29 @@ public final class EditHistory {
                     BookEdits.quest(book, op, "quest")
                         .getChapter(),
                     BookEdits.chapter(book, op));
+            case BookEdits.UPDATE_QUESTS: {
+                JsonObject settings = JsonUtil.getObject(op, "settings");
+                if (settings == null) throw new IllegalArgumentException("No quest settings");
+                JsonObject restore = BookEdits.op(SETTINGS);
+                JsonArray previous = new JsonArray();
+                for (Quest q : BookEdits.selection(book, op)) {
+                    JsonObject fields = new JsonObject();
+                    for (QuestSetting field : QuestSetting.values()) {
+                        if (settings.has(field.key)) fields.add(field.key, field.get(q));
+                    }
+                    previous.add(fields);
+                }
+                restore.add("source", op.get("source"));
+                restore.add("quests", op.get("quests"));
+                restore.add("previous", previous);
+                return restore;
+            }
+            case BookEdits.ALIGN_QUESTS:
             case BookEdits.MOVE_QUESTS: {
                 List<Quest> group = BookEdits.selection(book, op);
                 Chapter source = group.get(0)
                     .getChapter();
-                Chapter target = BookEdits.chapter(book, op);
+                Chapter target = BookEdits.ALIGN_QUESTS.equals(name) ? source : BookEdits.chapter(book, op);
                 if (source != target) return snapshot(source, target);
                 // Save exact positions instead of subtracting the delta later, which can introduce rounding errors.
                 JsonObject positions = BookEdits.op(POSITIONS);
@@ -223,6 +245,23 @@ public final class EditHistory {
     public static Set<Chapter> replay(QuestBook book, JsonObject edit) {
         String name = JsonUtil.getString(edit, "op", "");
         Set<Chapter> changed = new LinkedHashSet<>();
+        if (SETTINGS.equals(name)) {
+            List<Quest> quests = BookEdits.selection(book, edit);
+            JsonArray previous = JsonUtil.getArray(edit, "previous");
+            if (previous.size() != quests.size()) throw new IllegalArgumentException("Missing quest settings");
+            for (int i = 0; i < quests.size(); i++) {
+                Quest q = quests.get(i);
+                JsonObject fields = previous.get(i)
+                    .getAsJsonObject();
+                // Original sizes may come from imported books and fall outside the editor's size presets.
+                for (QuestSetting field : QuestSetting.values()) {
+                    if (fields.has(field.key)) field.set(q, fields.getAsJsonPrimitive(field.key));
+                }
+                changed.add(q.getChapter());
+            }
+            book.markChanged();
+            return changed;
+        }
         if (POSITIONS.equals(name)) {
             for (JsonElement move : JsonUtil.getArray(edit, "moves"))
                 changed.addAll(BookEdits.apply(book, move.getAsJsonObject()));
