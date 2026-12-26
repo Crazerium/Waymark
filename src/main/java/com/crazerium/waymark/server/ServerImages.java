@@ -8,11 +8,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.imageio.ImageIO;
 
@@ -40,10 +43,23 @@ public final class ServerImages {
     /** Uploads being received, by player. */
     private static final Map<UUID, ByteArrayOutputStream> uploads = new HashMap<>();
 
+    /** Published on the server thread, checked in O(1) on an image request. */
+    private static final Map<UUID, Set<String>> allowed = new ConcurrentHashMap<>();
+
     private ServerImages() {}
 
-    public static void init(File configDir) {
-        dir = new File(new File(configDir, "waymark"), "images");
+    static void logout(UUID player) {
+        allowed.remove(player);
+        uploads.remove(player);
+    }
+
+    static void clear() {
+        allowed.clear();
+        uploads.clear();
+    }
+
+    static void init(File bookDir) {
+        dir = new File(bookDir, "images");
     }
 
     public static List<String> names() {
@@ -60,11 +76,19 @@ public final class ServerImages {
     }
 
     public static void sendIndex(EntityPlayerMP player) {
-        WaymarkNetwork.CHANNEL.sendTo(new MessageImageIndex(names()), player);
+        List<String> visible = names();
+        if (ServerProgress.restricted(player)) {
+            Set<String> images = PlayerBook.images(ServerQuests.get(), ServerProgress.get(player));
+            allowed.put(player.getUniqueID(), images);
+            visible.retainAll(images);
+        } else allowed.remove(player.getUniqueID());
+        WaymarkNetwork.CHANNEL.sendTo(new MessageImageIndex(visible), player);
     }
 
     public static void sendImage(EntityPlayerMP player, String name) {
         if (!ChapterImage.validName(name)) return;
+        if (ServerProgress.restricted(player) && !allowed.getOrDefault(player.getUniqueID(), Collections.emptySet())
+            .contains(name)) return;
         File file = new File(dir, name);
         if (!file.isFile()) return;
         try {
@@ -119,7 +143,7 @@ public final class ServerImages {
             return null;
         }
         // Everyone's picker and descriptions can use it right away.
-        WaymarkNetwork.CHANNEL.sendToAll(new MessageImageIndex(names()));
+        for (EntityPlayerMP member : ServerProgress.onlinePlayers()) sendIndex(member);
         return name;
     }
 

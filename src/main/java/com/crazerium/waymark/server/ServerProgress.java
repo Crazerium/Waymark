@@ -33,6 +33,7 @@ import com.crazerium.waymark.network.MessageRewardClaimed;
 import com.crazerium.waymark.network.MessageTaskProgress;
 import com.crazerium.waymark.network.WaymarkNetwork;
 import com.crazerium.waymark.progress.TeamProgress;
+import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
 import com.crazerium.waymark.quest.QuestObject;
@@ -139,7 +140,10 @@ public final class ServerProgress {
         TeamProgress from = teams.get(before);
         TeamProgress to = teams.computeIfAbsent(now, TeamProgress::new);
         if (from != null) to.mergeFrom(from);
-        for (EntityPlayerMP member : onlineMembers(to)) sendProgress(member, to);
+        for (EntityPlayerMP member : onlineMembers(to)) {
+            if (restricted(member)) sendBook(member, to);
+            sendProgress(member, to);
+        }
     }
 
     private static void sendProgress(EntityPlayerMP player, TeamProgress team) {
@@ -152,7 +156,7 @@ public final class ServerProgress {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<EntityPlayerMP> onlinePlayers() {
+    static List<EntityPlayerMP> onlinePlayers() {
         return MinecraftServer.getServer()
             .getConfigurationManager().playerEntityList;
     }
@@ -165,15 +169,36 @@ public final class ServerProgress {
         return list;
     }
 
-    /** Sends the whole book and the player's progress, then completes anything that is already done. */
-    public static void syncPlayer(EntityPlayerMP player) {
-        QuestBook book = ServerQuests.get();
-        for (MessageBlob part : MessageBlob.split(MessageBlob.BOOK, ServerQuests.syncData()))
-            WaymarkNetwork.CHANNEL.sendTo(part, player);
+    static boolean restricted(EntityPlayerMP player) {
+        return ServerQuests.isDedicatedBook() && !ServerEditor.canEdit(player);
+    }
+
+    static void sendBook(EntityPlayerMP player, TeamProgress team) {
+        List<MessageBlob> parts = restricted(player)
+            ? MessageBlob.split(MessageBlob.BOOK, PlayerBook.write(ServerQuests.get(), team))
+            : MessageBlob.split(MessageBlob.BOOK, ServerQuests.syncData());
+        for (MessageBlob part : parts) WaymarkNetwork.CHANNEL.sendTo(part, player);
         WaymarkNetwork.CHANNEL.sendTo(new MessageCanEdit(ServerEditor.canEdit(player)), player);
         ServerImages.sendIndex(player);
+    }
+
+    /** Reveal only the newly opened card. No client request can unlock it. */
+    private static void reveal(TeamProgress team, Quest quest) {
+        if (!ServerQuests.isDedicatedBook()) return;
+        List<MessageBlob> parts = MessageBlob
+            .split(MessageBlob.EDIT, BookEdits.updateQuest(quest, PlayerBook.publicCard(quest.toJson())));
+        for (EntityPlayerMP member : onlineMembers(team)) {
+            if (!restricted(member)) continue;
+            for (MessageBlob part : parts) WaymarkNetwork.CHANNEL.sendTo(part, member);
+            if (PlayerBook.hasImages(quest)) ServerImages.sendIndex(member);
+        }
+    }
+
+    public static void syncPlayer(EntityPlayerMP player) {
+        QuestBook book = ServerQuests.get();
         checkTeamChange(player);
         TeamProgress team = get(player);
+        sendBook(player, team);
         sendProgress(player, team);
         for (Quest quest : book.getAllQuests()) checkQuest(team, quest);
     }
@@ -435,7 +460,16 @@ public final class ServerProgress {
 
     private static void complete(TeamProgress team, Quest quest) {
         long time = System.currentTimeMillis();
+        List<Quest> next = dependents.getOrDefault(quest.getId(), Collections.emptyList());
+        boolean refresh = ServerQuests.isDedicatedBook() && (!team.isUnlocked(quest) || next.stream()
+            .anyMatch(q -> q.getChapter() != quest.getChapter()));
         team.setCompleted(quest.getId(), time);
+        if (refresh) {
+            // One projection for all the new chapters, instead of a reveal for each root.
+            for (EntityPlayerMP member : onlineMembers(team)) {
+                if (restricted(member)) sendBook(member, team);
+            }
+        }
         // Clients show a "quest completed" notification when this arrives.
         sendToTeam(team, new MessageQuestCompleted(quest.getId(), time));
 
@@ -446,8 +480,10 @@ public final class ServerProgress {
         }
 
         // Quests whose tasks are all optional complete as soon as they unlock, so completion can cascade.
-        for (Quest dependent : dependents.getOrDefault(quest.getId(), Collections.emptyList()))
+        for (Quest dependent : next) {
+            if (!refresh && team.canProgress(dependent)) reveal(team, dependent);
             checkQuest(team, dependent);
+        }
     }
 
     private static void sendToTeam(TeamProgress team, IMessage message) {

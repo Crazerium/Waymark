@@ -111,8 +111,16 @@ public final class ServerEditor {
         ServerQuests.onEdited(result.changed);
         JsonObject applied = result.edit;
         // The extra ids assigned by the server can push a valid request over Forge's string limit.
-        if (MessageEditRequest.fits(applied)) WaymarkNetwork.CHANNEL.sendToAll(new MessageEditApply(applied));
-        else for (MessageBlob part : MessageBlob.split(MessageBlob.EDIT, applied))
-            WaymarkNetwork.CHANNEL.sendToAll(part);
+        for (EntityPlayerMP member : ServerProgress.onlinePlayers()) {
+            if (ServerProgress.restricted(member)) {
+                // Undo, paste and batch changes can include complete, still locked quests.
+                ServerProgress.sendBook(member, ServerProgress.get(member));
+            } else if (MessageEditRequest.fits(applied)) {
+                WaymarkNetwork.CHANNEL.sendTo(new MessageEditApply(applied), member);
+            } else {
+                for (MessageBlob part : MessageBlob.split(MessageBlob.EDIT, applied))
+                    WaymarkNetwork.CHANNEL.sendTo(part, member);
+            }
+        }
     }
 }

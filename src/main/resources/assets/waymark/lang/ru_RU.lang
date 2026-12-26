@@ -6,6 +6,7 @@ waymark.quest.completed=Квест выполнен: %s
 waymark.gui.title=Книга квестов
 waymark.gui.loading=Ожидание квестов от сервера...
 waymark.gui.no_chapters=Глав пока нет
+waymark.gui.chapter_locked=Сначала пройди предыдущие задания в главе «%s».
 waymark.search.open=Поиск квестов (Ctrl+F)
 waymark.search.title=Поиск по книге
 waymark.search.select=Выбор квеста

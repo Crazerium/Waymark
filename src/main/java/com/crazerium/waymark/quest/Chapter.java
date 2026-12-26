@@ -24,6 +24,8 @@ public class Chapter extends QuestObject {
     private final List<MapDecoration> decorations = new ArrayList<>();
 
     private String title = "";
+    /** Client-only placeholder for an unopened server chapter. Never persisted by the editor. */
+    private String lockedBy;
     private List<String> description = new ArrayList<>();
     private ItemStack icon;
 
@@ -141,7 +143,11 @@ public class Chapter extends QuestObject {
         removeLinksTo(Collections.singleton(quest.getId()));
     }
 
-    JsonObject properties() {
+    public String lockedBy() {
+        return lockedBy;
+    }
+
+    public JsonObject properties() {
         JsonObject json = new JsonObject();
         json.addProperty("id", Ids.format(getId()));
         json.addProperty("title", title);
@@ -173,6 +179,7 @@ public class Chapter extends QuestObject {
         Chapter chapter = new Chapter(book, book.claimId(json, "Chapter '" + filename + "'"), filename);
         book.addChapter(chapter);
         chapter.title = JsonUtil.getString(json, "title", "");
+        chapter.lockedBy = JsonUtil.getString(json, "locked_by", null);
         chapter.description = JsonUtil.getStringList(json, "description");
         chapter.icon = JsonUtil.readStack(JsonUtil.getObject(json, "icon"));
         chapter.setBackgrounds(ChapterImage.read(JsonUtil.getArray(json, "backgrounds"), false));

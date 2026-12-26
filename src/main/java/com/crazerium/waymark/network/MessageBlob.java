@@ -92,6 +92,10 @@ public class MessageBlob implements IMessage {
 
         private static final ByteArrayOutputStream[] buffers = new ByteArrayOutputStream[EDIT + 1];
 
+        public static void clear() {
+            java.util.Arrays.fill(buffers, null);
+        }
+
         @Override
         public IMessage onMessage(MessageBlob message, MessageContext ctx) {
             if (message.kind < BOOK || message.kind > EDIT) return null;

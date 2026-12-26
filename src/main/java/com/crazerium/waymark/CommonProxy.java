@@ -10,7 +10,6 @@ import com.crazerium.waymark.item.ItemQuestBook;
 import com.crazerium.waymark.network.WaymarkNetwork;
 import com.crazerium.waymark.quest.BuiltinTypes;
 import com.crazerium.waymark.server.ServerEvents;
-import com.crazerium.waymark.server.ServerImages;
 import com.crazerium.waymark.server.ServerProgress;
 import com.crazerium.waymark.server.ServerQuests;
 import com.crazerium.waymark.server.WaymarkCommand;
@@ -34,8 +33,10 @@ public class CommonProxy {
         GameRegistry.registerItem(ItemQuestBook.INSTANCE, "quest_book");
         BuiltinTypes.init();
         WaymarkNetwork.init();
-        ServerQuests.init(event.getModConfigurationDirectory());
-        ServerImages.init(event.getModConfigurationDirectory());
+        ServerQuests.init(
+            event.getModConfigurationDirectory(),
+            event.getSide()
+                .isServer());
     }
 
     public void init(FMLInitializationEvent event) {

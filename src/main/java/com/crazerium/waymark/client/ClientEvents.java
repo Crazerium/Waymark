@@ -7,6 +7,7 @@ import org.lwjgl.input.Keyboard;
 
 import com.crazerium.waymark.client.gui.QuestBookScreen;
 import com.crazerium.waymark.client.gui.QuestHud;
+import com.crazerium.waymark.network.MessageBlob;
 
 import cpw.mods.fml.client.registry.ClientRegistry;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
@@ -41,6 +42,8 @@ public class ClientEvents {
 
     @SubscribeEvent
     public void onDisconnect(FMLNetworkEvent.ClientDisconnectionFromServerEvent event) {
+        MessageBlob.Handler.clear();
+        QuestBookScreen.clearViews();
         ClientQuests.clear();
         QuestHud.clear();
         Toasts.clear();

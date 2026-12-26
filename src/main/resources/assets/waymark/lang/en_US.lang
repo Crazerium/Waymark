@@ -6,6 +6,7 @@ waymark.quest.completed=Quest completed: %s
 waymark.gui.title=Quest Book
 waymark.gui.loading=Waiting for quests from the server...
 waymark.gui.no_chapters=No chapters yet
+waymark.gui.chapter_locked=Complete the prerequisites in %s to open this chapter.
 waymark.search.open=Find quests (Ctrl+F)
 waymark.search.title=Search quest book
 waymark.search.select=Select a quest

@@ -126,7 +126,7 @@ public class WaymarkCommand extends CommandBase {
                 boolean apply = args.length > 1 && args[1].equals("confirm");
                 try {
                     for (String line : BqImport
-                        .run(new File(config, "betterquesting/DefaultQuests"), new File(config, "waymark"), apply))
+                        .run(new File(config, "betterquesting/DefaultQuests"), ServerQuests.directory(), apply))
                         reply(sender, line);
                 } catch (IOException e) {
                     Waymark.LOG.error("BetterQuesting import failed", e);

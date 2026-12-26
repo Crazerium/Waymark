@@ -16,6 +16,8 @@ import com.crazerium.waymark.util.Compression;
 public final class ServerQuests {
 
     private static QuestBookStorage storage;
+    private static File directory;
+    private static boolean dedicatedBook;
     private static QuestBook book;
     private static EditHistory history;
     /** The book as gzipped JSON for clients, built on first use after each load. */
@@ -23,8 +25,22 @@ public final class ServerQuests {
 
     private ServerQuests() {}
 
-    public static void init(File configDir) {
-        storage = new QuestBookStorage(new File(configDir, "waymark"));
+    /** A physical client, including LAN games, never loads the dedicated server's subdirectory. */
+    public static void init(File configDir, boolean dedicated) {
+        File normal = new File(configDir, "waymark");
+        File restricted = new File(normal, "dedicated");
+        dedicatedBook = dedicated && restricted.isDirectory();
+        directory = dedicatedBook ? restricted : normal;
+        storage = new QuestBookStorage(directory);
+        ServerImages.init(directory);
+    }
+
+    static File directory() {
+        return directory;
+    }
+
+    static boolean isDedicatedBook() {
+        return dedicatedBook;
     }
 
     public static QuestBook get() {
@@ -73,6 +89,7 @@ public final class ServerQuests {
     }
 
     public static void unload() {
+        ServerImages.clear();
         book = null;
         history = null;
         syncData = null;

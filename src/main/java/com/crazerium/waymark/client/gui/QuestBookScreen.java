@@ -76,6 +76,11 @@ public class QuestBookScreen extends GuiScreen {
     private static long lastChapterId;
     private static final Map<Long, double[]> savedViews = new HashMap<>();
 
+    public static void clearViews() {
+        lastChapterId = 0;
+        savedViews.clear();
+    }
+
     private Chapter chapter;
     private double panX, panY, zoom = 1;
     private int listScroll;
@@ -325,7 +330,9 @@ public class QuestBookScreen extends GuiScreen {
         if (book == cachedBook && book.getVersion() == cachedBookVersion) return;
         QuestObject found = book.get(chapter == null ? lastChapterId : chapter.getId());
         if (chapter != null && found instanceof Chapter) {
+            boolean wasLocked = chapter.lockedBy() != null;
             chapter = (Chapter) found;
+            if (wasLocked && chapter.lockedBy() == null) centerView();
         } else {
             selectChapter(
                 found instanceof Chapter ? (Chapter) found
@@ -930,7 +937,7 @@ public class QuestBookScreen extends GuiScreen {
                 GuiUtil.trim(fontRendererObj, title, listW - 32),
                 listX + 22,
                 y + 6,
-                selected ? 0xFFFFFF : 0xC0C0C0);
+                selected ? 0xFFFFFF : c.lockedBy() != null ? 0x858E9D : 0xC0C0C0);
             if (claimableChapters.contains(c)) GuiUtil.rect(listX + listW - 8, y + 8, 4, 4, QuestState.CLAIMABLE.color);
             boolean rowHovered = mouseInList && GuiUtil.inside(mx, my, listX, y, listW, ROW);
             // A quest being dragged over a chapter shows where it will go.
@@ -1073,6 +1080,18 @@ public class QuestBookScreen extends GuiScreen {
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         MapArt.paper(canvasX, canvasY, canvasW, canvasH, mapX(0), mapY(0), mapScale(), editMode);
         BackgroundScreen.drawLayers(this, layers, canvasX, canvasY, canvasW, canvasH);
+
+        if (chapter.lockedBy() != null) {
+            int cx = canvasX + canvasW / 2;
+            int cy = canvasY + canvasH / 2;
+            GuiUtil.item(chapterIcon(chapter), cx - 8, cy - 34);
+            drawCenteredString(fontRendererObj, GuiUtil.colorCodes(chapter.getTitle()), cx, cy - 10, 0xFFCD75);
+            String reason = I18n.format("waymark.gui.chapter_locked", chapter.lockedBy());
+            for (Object line : fontRendererObj.listFormattedStringToWidth(reason, canvasW - 20)) {
+                drawCenteredString(fontRendererObj, (String) line, cx, cy + 6, 0xA8C8DB);
+                cy += fontRendererObj.FONT_HEIGHT + 1;
+            }
+        }
 
         List<Node> nodes = nodes();
         Node hoveredNode = nodeAt(nodes, mx, my);
