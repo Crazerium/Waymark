@@ -48,17 +48,21 @@ public enum QuestState {
         if (progress == null) return LOCKED;
         if (!isVisible(quest, progress)) return HIDDEN;
         if (progress.isCompleted(quest)) {
-            UUID player = ClientQuests.playerId();
-            for (Reward reward : quest.getRewards()) {
-                if (!progress.isClaimed(player, reward)) return CLAIMABLE;
-            }
-            return COMPLETED;
+            return hasUnclaimedReward(quest, progress, ClientQuests.playerId()) ? CLAIMABLE : COMPLETED;
         }
         if (quest.getVisibility() == Visibility.ALWAYS && !progress.isUnlocked(quest)) return LOCKED;
         for (Task task : quest.getTasks()) {
             if (progress.getProgress(task) > 0) return IN_PROGRESS;
         }
         return AVAILABLE;
+    }
+
+    public static boolean hasUnclaimedReward(Quest quest, TeamProgress progress, UUID player) {
+        if (!progress.isCompleted(quest)) return false;
+        for (Reward reward : quest.getRewards()) {
+            if (!progress.isClaimed(player, reward)) return true;
+        }
+        return false;
     }
 
     /** A line about repeating for a repeatable quest ("every 6h", "resets in 2h5m"), or null for a normal quest. */

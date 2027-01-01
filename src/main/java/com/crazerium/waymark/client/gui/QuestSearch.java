@@ -6,6 +6,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -34,6 +36,18 @@ import cpw.mods.fml.relauncher.SideOnly;
 @SideOnly(Side.CLIENT)
 final class QuestSearch {
 
+    enum Filter {
+
+        ALL,
+        AVAILABLE,
+        STARTED,
+        REWARDS,
+        PINNED,
+        ISSUES;
+
+        final String key = "waymark.search.filter." + name().toLowerCase(Locale.ROOT);
+    }
+
     private static final Pattern COLORS = Pattern.compile("[§&][0-9a-fk-or]", Pattern.CASE_INSENSITIVE);
     private final Map<Quest, Entry> index = new HashMap<>();
     private QuestBook book;
@@ -41,6 +55,10 @@ final class QuestSearch {
     private int bookVersion, progressVersion;
     private boolean editing;
     private String query;
+    private Filter filter;
+    private UUID viewer;
+    private List<Quest> pins;
+    private QuestDiagnostics diagnostics;
     private List<Quest> results = Collections.emptyList();
 
     private static String normalize(String text) {
@@ -125,15 +143,46 @@ final class QuestSearch {
         }
     }
 
-    /** Unchanged input returns the same list. Progress changes affect visibility but do not invalidate item names. */
     List<Quest> find(QuestBook current, TeamProgress team, boolean editMode, String input) {
+        return find(current, team, editMode, input, Filter.ALL, null, Collections.emptyList());
+    }
+
+    List<QuestDiagnostics.Issue> issues(Quest quest) {
+        return diagnostics == null ? Collections.emptyList() : diagnostics.issues(quest);
+    }
+
+    private boolean matchesFilter(Quest quest) {
+        switch (filter) {
+            case AVAILABLE:
+                return progress.canProgress(quest);
+            case STARTED:
+                return !progress.isCompleted(quest) && QuestState.of(quest, progress) == QuestState.IN_PROGRESS;
+            case REWARDS:
+                return QuestState.hasUnclaimedReward(quest, progress, viewer);
+            case PINNED:
+                return pins.contains(quest);
+            case ISSUES:
+                return !issues(quest).isEmpty();
+            default:
+                return true;
+        }
+    }
+
+    /** Pin snapshots are immutable. Progress changes affect visibility but do not invalidate item names or checks. */
+    List<Quest> find(QuestBook current, TeamProgress team, boolean editMode, String input, Filter mode, UUID player,
+        List<Quest> pinned) {
         if (current == null || team == null) return Collections.emptyList();
+        if (!editMode && mode == Filter.ISSUES) return Collections.emptyList();
         if (book != current || bookVersion != current.getVersion()) {
             book = current;
             bookVersion = current.getVersion();
             index.clear();
-        } else if (team == progress && progressVersion == team.getVersion()
+            diagnostics = null;
+        } else if ((mode == Filter.ISSUES || (team == progress && progressVersion == team.getVersion()))
             && editing == editMode
+            && filter == mode
+            && (mode != Filter.REWARDS || Objects.equals(viewer, player))
+            && (mode != Filter.PINNED || pins == pinned)
             && input.equals(query)) {
                 return results;
             }
@@ -141,6 +190,11 @@ final class QuestSearch {
         progressVersion = team.getVersion();
         editing = editMode;
         query = input;
+        filter = mode;
+        viewer = player;
+        pins = pinned;
+        if (!editing) diagnostics = null;
+        else if (mode == Filter.ISSUES && diagnostics == null) diagnostics = new QuestDiagnostics(book);
         String text = normalize(input).trim();
         String[] terms = text.split("\\s+");
         long id = text.startsWith("#") ? Ids.parse(text.substring(1))
@@ -148,6 +202,7 @@ final class QuestSearch {
         List<Quest> exact = new ArrayList<>(), titles = new ArrayList<>(), other = new ArrayList<>();
         for (Quest quest : book.getAllQuests()) {
             if (!editing && !QuestState.isVisible(quest, team)) continue;
+            if (!matchesFilter(quest)) continue;
             if (text.isEmpty() || quest.getId() == id) {
                 exact.add(quest);
                 continue;
@@ -159,6 +214,10 @@ final class QuestSearch {
         }
         exact.addAll(titles);
         exact.addAll(other);
+        if (mode == Filter.ISSUES && text.isEmpty()) {
+            // Within each severity keep the author's chapter and quest order.
+            exact.sort((a, b) -> Boolean.compare(issues(a).get(0).warning, issues(b).get(0).warning));
+        }
         results = exact;
         return results;
     }

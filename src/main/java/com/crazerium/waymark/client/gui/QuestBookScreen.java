@@ -214,9 +214,10 @@ public class QuestBookScreen extends GuiScreen {
         questView = new QuestView(this, quest);
     }
 
-    private void openSearch() {
+    private void openSearch(boolean checkBook) {
         if (ClientQuests.getBook() == null || ClientQuests.getProgress() == null) return;
         if (search == null) search = new QuestSearchScreen(this, false, this::locateQuest);
+        search.prepare(checkBook && isEditing());
         mc.displayGuiScreen(search);
     }
 
@@ -662,7 +663,10 @@ public class QuestBookScreen extends GuiScreen {
         drawPinButton(hx, hy);
         drawMeButton(hx, hy);
         if (GuiUtil.searchButton(searchX, MARGIN, hx, hy)) {
-            showTooltip(Collections.singletonList(I18n.format("waymark.search.open")), mx, my);
+            List<String> tips = new ArrayList<>();
+            tips.add(I18n.format("waymark.search.open"));
+            if (isEditing()) tips.add("§b" + I18n.format("waymark.check.open"));
+            showTooltip(tips, mx, my);
         }
         if (backgroundX >= 0 && GuiUtil.backgroundButton(backgroundX, MARGIN, hx, hy)) {
             showTooltip(Collections.singletonList(I18n.format("waymark.background.menu")), mx, my);
@@ -1373,8 +1377,8 @@ public class QuestBookScreen extends GuiScreen {
                 return;
             }
         }
-        if (button == 0 && GuiUtil.inside(mx, my, searchX, MARGIN, 14, 14)) {
-            openSearch();
+        if ((button == 0 || (button == 1 && isEditing())) && GuiUtil.inside(mx, my, searchX, MARGIN, 14, 14)) {
+            openSearch(button == 1);
             return;
         }
         if (button == 0 && backgroundX >= 0 && GuiUtil.inside(mx, my, backgroundX, MARGIN, 14, 14)) {
@@ -2177,7 +2181,7 @@ public class QuestBookScreen extends GuiScreen {
             return;
         }
         if (menu == null && drag == Drag.NONE && isCtrlKeyDown() && key == Keyboard.KEY_F) {
-            if (!Keyboard.isRepeatEvent()) openSearch();
+            if (!Keyboard.isRepeatEvent()) openSearch(isShiftKeyDown());
             return;
         }
         // History also works in a quest's detail view and after deleting the last chapter.

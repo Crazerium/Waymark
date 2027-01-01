@@ -16,7 +16,7 @@ Collapse chapter groups, search across chapters and jump from a result to its po
 
 | In the quest book | Action |
 | --- | --- |
-| **Ctrl+F** | Find a quest. Right-click a result to open its card. |
+| **Ctrl+F** | Search within **All**, **Available** (including quests in progress), **In progress**, **Rewards** (unclaimed), or **Pinned**. Click to locate a quest or right-click to open its card. |
 | **Right-click a quest** or click its star | Pin or unpin it in play mode. |
 | **Ctrl+T** in play mode | Jump to a pinned quest or change the HUD settings. |
 | **HUD position and size** | Drag the live preview and scroll to scale it from 50% to 200%. Enter saves, Esc cancels. |
@@ -39,6 +39,9 @@ Editing requires permission level 2 for `/waymark`. Right-click empty map space 
 | **Ctrl+T** / **Ctrl+Shift+C** | Place a saved template or sample a quest's style for the brush. |
 | **Ctrl+B** | Arrange background layers. Right-click the map to add pictures, labels and decorations. |
 | **Ctrl+Z** / **Ctrl+Y** | Undo or redo an edit. |
+| **Ctrl+Shift+F** or **right-click the magnifying glass** | Check quests across all chapters in the editor. |
+
+**Check book** groups issues by quest. Red rows flag problems such as unknown task types, missing items or invalid rewards. Yellow rows highlight missing prerequisites, dependency cycles and quests without tasks. Check these against your intended progression. A quest completed by another quest's reward can have no tasks. Hover for details, click to locate the quest or right-click to open its card. Checking the book does not change quests or progress.
 
 Right-click quests and connections to customize node shapes, borders, line paths, colors and thickness. Use optional tasks, prerequisites and repeat cooldowns to organize progression. Built-in objectives cover items, fluids, crafting, smelting, kills, locations and manual checkmarks. Rewards include items, XP, commands, choices, kits and completion of another quest.
 

@@ -15,6 +15,7 @@ import net.minecraft.item.ItemStack;
 
 import org.junit.jupiter.api.Test;
 
+import com.crazerium.waymark.client.gui.QuestSearch.Filter;
 import com.crazerium.waymark.progress.TeamProgress;
 import com.crazerium.waymark.quest.BookEdits;
 import com.crazerium.waymark.quest.BuiltinTypes;
@@ -23,6 +24,8 @@ import com.crazerium.waymark.quest.EditHistory;
 import com.crazerium.waymark.quest.EditorField;
 import com.crazerium.waymark.quest.Quest;
 import com.crazerium.waymark.quest.QuestBook;
+import com.crazerium.waymark.quest.Reward;
+import com.crazerium.waymark.quest.Task;
 import com.crazerium.waymark.quest.Visibility;
 import com.crazerium.waymark.quest.reward.CompleteQuestReward;
 import com.crazerium.waymark.quest.task.ItemTask;
@@ -44,6 +47,82 @@ class QuestSearchTest {
 
     private List<Quest> find(String query) {
         return search.find(book, team, false, query);
+    }
+
+    private List<Quest> filter(Filter mode, String query) {
+        return search.find(book, team, false, query, mode, team.getId(), Collections.emptyList());
+    }
+
+    @Test
+    void filtersByPlayableAndStartedQuestsWithoutRevealingHiddenOrLockedOnes() {
+        Quest start = quest("Power");
+        Quest active = quest("Power cable");
+        Task task = active.addTask(BuiltinTypes.CHECKMARK_TASK);
+        Quest locked = quest("Locked");
+        locked.addDependency(start);
+        Quest secret = quest("Secret");
+        secret.setVisibility(Visibility.NEVER);
+        for (Quest q : Arrays.asList(locked, secret)) {
+            team.setProgress(
+                q.addTask(BuiltinTypes.CHECKMARK_TASK)
+                    .getId(),
+                1);
+        }
+        assertTrue(filter(Filter.STARTED, "").isEmpty());
+        team.setProgress(task.getId(), 1);
+        assertEquals(Arrays.asList(start, active), filter(Filter.AVAILABLE, ""));
+        assertEquals(Collections.singletonList(active), filter(Filter.STARTED, "power"));
+        assertTrue(filter(Filter.STARTED, "locked").isEmpty());
+        team.setCompleted(start.getId(), 1);
+        team.setCompleted(active.getId(), 2);
+        assertEquals(Collections.singletonList(locked), filter(Filter.AVAILABLE, ""));
+        assertEquals(Collections.singletonList(locked), filter(Filter.STARTED, ""));
+        team.resetQuest(active);
+        assertEquals(Arrays.asList(active, locked), filter(Filter.AVAILABLE, ""));
+        assertEquals(Collections.singletonList(locked), filter(Filter.STARTED, ""));
+    }
+
+    @Test
+    void filtersClaimableRewardsForThisViewerAndRespectsSharedClaims() {
+        UUID me = team.getId(), friend = UUID.randomUUID();
+        Quest personal = quest("Choose");
+        Reward choice = personal.addReward(BuiltinTypes.CHOICE_REWARD);
+        Quest shared = quest("Team");
+        Reward reward = shared.addReward(BuiltinTypes.XP_REWARD);
+        reward.setTeamReward(true);
+        Quest secret = quest("Hidden");
+        secret.setVisibility(Visibility.NEVER);
+        secret.addReward(BuiltinTypes.XP_REWARD);
+        assertTrue(filter(Filter.REWARDS, "").isEmpty());
+        for (Quest q : book.getAllQuests()) team.setCompleted(q.getId(), 1);
+        assertEquals(Arrays.asList(personal, shared), filter(Filter.REWARDS, ""));
+        team.setClaimed(friend, reward);
+        team.setClaimed(friend, choice);
+        assertEquals(Collections.singletonList(personal), filter(Filter.REWARDS, ""));
+        assertTrue(
+            search.find(book, team, false, "", Filter.REWARDS, friend, Collections.emptyList())
+                .isEmpty());
+        assertEquals(Collections.singletonList(personal), filter(Filter.REWARDS, ""));
+        team.setClaimed(me, choice);
+        assertTrue(filter(Filter.REWARDS, "").isEmpty());
+    }
+
+    @Test
+    void changingPinsInvalidatesTheFilterWithoutAnyProgressEvent() {
+        Quest a = quest("First");
+        Quest b = quest("Second");
+        Quest hidden = quest("Secret");
+        hidden.setVisibility(Visibility.NEVER);
+        List<Quest> pinned = Arrays.asList(a, hidden);
+        List<Quest> first = search.find(book, team, false, "", Filter.PINNED, null, pinned);
+        assertEquals(Collections.singletonList(a), first);
+        assertSame(first, search.find(book, team, false, "", Filter.PINNED, null, pinned));
+        List<Quest> other = Collections.singletonList(b);
+        assertEquals(other, search.find(book, team, false, "", Filter.PINNED, null, other));
+        assertTrue(
+            search.find(book, team, false, "first", Filter.PINNED, null, other)
+                .isEmpty());
+        assertTrue(filter(Filter.PINNED, "").isEmpty());
     }
 
     @Test
